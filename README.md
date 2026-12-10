@@ -81,7 +81,7 @@ sudo ZNS_NETWORK=testnet \
 tmux attach -t zns-testnet-source
 ```
 
-Detach from tmux with `Ctrl-b d` if you need the shell back; the guest keeps running. The console prints the Treasury address to fund. Wait until it prints `ceremony complete`. The next line is the access-code public key. Write that line down. Each later boot prints it once.
+Detach from tmux with `Ctrl-b d` if you need the shell back; the guest keeps running. The console prints the Treasury address to fund. Wait until it prints `ceremony complete`. The guest does not print the access-code public key. A new seed needs it for its access codes, so add it to the mint's boot log before a new genesis.
 
 To move that guest to another release, open a second terminal and run the command below. It stops immediately if that user is not logged in to GitHub.
 

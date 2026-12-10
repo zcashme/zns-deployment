@@ -215,18 +215,6 @@ watch_supervisor() {
   start_supervisor
 }
 
-print_access_code_key() {
-  # One line per boot. The public key is derived from the seed, so a later
-  # boot prints the same line. stdout is the hex key. Tracing stays in the log.
-  key="$(zns-keygen access-code 2>>"$STATE_DIR/log/keygen.log")" ||
-    fatal "could not derive the access-code public key"
-  case "$key" in
-    *[!0-9a-f]*|"") fatal "access-code public key was not hex" ;;
-  esac
-  [ "${#key}" -eq 64 ] || fatal "access-code public key was not 64 hex characters"
-  log "access-code public key: $key"
-}
-
 start_keygen() {
   : >"$KEYGEN_EXIT" || fatal "could not write $KEYGEN_EXIT"
   # set -e would skip writing the exit status when keygen fails.
@@ -587,7 +575,7 @@ watch_target() {
   mkdir -p "$STATE_DIR/keys" || return
   # A same-release target is a backup. The hold is in place before the
   # capsule is installed. /run/backup-target tells the parent init this boot
-  # must not derive the access-code key and must power off after the capsule lands.
+  # must power off after the capsule lands.
   if same_release /run/zns-upgrade/upgrade.toml; then
     printf 'backup\n' >/run/backup-target || return
     printf 'hold\n' >"$STATE_DIR/migrate-source.hold" || return
@@ -990,16 +978,13 @@ done
 log "ceremony complete"
 fi
 
-# A same-release backup has the capsule and then powers off. Deriving the
-# access-code key opens that capsule on this boot.
+# A same-release backup has the capsule and then powers off.
 if [ -f /run/backup-target ]; then
   await_backup_poweroff
   while true; do
     sleep 30 || true
   done
 fi
-
-print_access_code_key
 
 log "supervisor pid $SUP_PID"
 log "guest logs are in $STATE_DIR/log"
