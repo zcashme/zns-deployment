@@ -59,8 +59,8 @@ The release has the initrd but not the kernel and OVMF. `launch-guest.sh` boots 
 ```bash
 pin() { sed -n "s/^$1 = \"\(.*\)\"/\1/p" versions.toml; }
 mkdir -p build/debs
-curl -fsSL -o build/debs/kernel.deb "https://archive.ubuntu.com/ubuntu/$(pin kernel_image_deb)"
-curl -fsSL -o build/debs/ovmf.deb "https://archive.ubuntu.com/ubuntu/$(pin ovmf_deb)"
+curl -fsSL -o build/debs/kernel.deb "$(pin guest_archive)/$(pin kernel_image_deb)"
+curl -fsSL -o build/debs/ovmf.deb "$(pin guest_archive)/$(pin ovmf_deb)"
 echo "$(pin kernel_image_deb_sha256)  build/debs/kernel.deb" | sha256sum -c
 echo "$(pin ovmf_deb_sha256)  build/debs/ovmf.deb" | sha256sum -c
 dpkg-deb -x build/debs/kernel.deb build/debs/kernel
