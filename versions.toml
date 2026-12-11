@@ -34,7 +34,9 @@ kernel_modules_deb_sha256 = "e2994923c51d81fb0e4f48d56b8527cc5f86e3b3fbf9d210f11
 
 # Guest tools and shared libraries. The package hashes are image/guest-debs.sha256.
 # Ubuntu 26.04 (resolute) amd64, the release that publishes kernel 7.0.0-15.
-guest_archive = "https://archive.ubuntu.com/ubuntu"
+# A dated snapshot: archive.ubuntu.com drops a version once a newer one is out,
+# and this date serves every package pinned here and in guest-debs.sha256.
+guest_archive = "https://snapshot.ubuntu.com/ubuntu/20261120T000000Z"
 
 # QEMU -bios file. /usr/share/ovmf/OVMF.amdsev.fd comes from this package.
 ovmf_deb = "pool/main/e/edk2-hwe/ovmf-amdsev-hwe_2025.11-3ubuntu8.2_all.deb"
