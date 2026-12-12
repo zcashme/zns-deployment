@@ -12,7 +12,7 @@ Memory size, the state disks, host port forwards, and 9p mounts are launch setti
 
 ## Rebuilding a release
 
-Everything the TEE measures is built from source: the six programs, the kernel, OVMF and the initrd. `image/Containerfile` compiles them inside [StageX](https://stagex.tools) images pinned by digest, offline once each source is fetched and checked against its pin. Any machine with Docker and buildx that builds a tag gets the same bytes, so anyone can check a release's measurement without trusting the machine that published it:
+`image/Containerfile` builds everything the TEE measures from source, in [StageX](https://stagex.tools) images pinned by digest. Any machine with Docker and buildx gets the same bytes, so anyone can check a release:
 
 ```bash
 git checkout <tag>
@@ -22,7 +22,7 @@ git checkout <tag>
 cat build/snp-measurement.txt
 ```
 
-The last line must equal `zns-mainnet-snp-measurement.txt` on that release. Each hash the build prints must equal the same file's hash in the release's `zns-mainnet-SHA256SUMS`, where the published names start with `zns-mainnet-` and drop a leading `zns-` (`bin/zns-mint` is `zns-mainnet-mint`). For testnet, build `testnet` and compare the `zns-testnet-` files. `.github/workflows/reproduce.yml` makes the same check on two different runners for every change to the build.
+The output must equal the release's `zns-mainnet-snp-measurement.txt`. The measurement covers the kernel, OVMF and the initrd with every program in it, so this one value checks them all. For testnet, build `testnet`. `.github/workflows/reproduce.yml` builds on two runners and compares the bytes on every change to the build.
 
 ## Layout
 
@@ -70,7 +70,7 @@ Each network has two pairs of host ports. The guest itself listens on 9465 and 9
 
 Run this on the host, from a checkout of the release you are moving to or launching: `git checkout <tag>`. Signing in and out of GitHub is covered separately. The hops directory on this host is `/home/ubuntu/zns-hops/<network>`. The file `current` in that directory is the release that is live for that network.
 
-`launch-guest.sh` boots `build/vmlinuz` and `build/OVMF.amdsev.fd` from this checkout and refuses them unless they match `kernel_vmlinuz_sha256` and `ovmf_fd_sha256` in `versions.toml`. `sudo ./launch/prepare-host` downloads both from this tag's release. Without it, take them by hand:
+`launch-guest.sh` boots `build/vmlinuz` and `build/OVMF.amdsev.fd` from this checkout and refuses them unless they match `versions.toml`. `sudo ./launch/prepare-host` downloads both from this tag's release; they are the same for both networks. By hand:
 
 ```bash
 pin() { sed -n "s/^$1 = \"\(.*\)\"/\1/p" versions.toml; }
@@ -81,8 +81,6 @@ curl -fsSL -o build/OVMF.amdsev.fd "https://github.com/zcashme/zns-deployment/re
 echo "$(pin kernel_vmlinuz_sha256)  build/vmlinuz" | sha256sum -c
 echo "$(pin ovmf_fd_sha256)  build/OVMF.amdsev.fd" | sha256sum -c
 ```
-
-The kernel and OVMF are the same for both networks.
 
 The first guest is started once. Point it at the two disk images already on the host. This command does not create or replace them. It downloads and verifies the release's initrd for this network, starts the guest in tmux session `zns-<network>-source`, and writes the console to `logs/<tag>.console` in that network's directory.
 
