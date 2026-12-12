@@ -116,7 +116,7 @@ That installs QEMU, sshfs, tmux, gh, and the tools that format a disk and unpack
 
 ## Backup
 
-A backup puts a second copy of the seed on a machine in another data centre, so the mint can be brought back if the live machine is lost. It is a migration to this same release: the live guest hands the seed to a standby guest, which seals it to its own chip and powers off. The stopped disk is the copy. `current` does not change. The live mint stops for the handoff and starts again after the receipt.
+A backup puts a second copy of the seed on a machine in another data centre, so the mint can be brought back if the live machine is lost. It is a migration to this same release: the live guest hands the seed to a standby guest, which seals it to its own chip and powers off. The stopped disk is the copy. `current` does not change. The live mint keeps serving through the handoff.
 
 There is no command for this. The steps below are typed by hand on two machines.
 
@@ -124,7 +124,7 @@ There is no command for this. The steps below are typed by hand on two machines.
 
 1. Both machines check out this release's tag. The launch scripts must be the ones from the release the guests run.
 2. The standby ZNS disk is new and empty every time. A disk that holds `keys/zns_seed.capsule` starts a mint when it boots, also when it is booted as a backup target. Never boot such a disk while the live mint runs.
-3. Start the standby guest before the document reaches the live guest. The live mint stops as soon as it sees the document and waits up to 24 hours for the standby.
+3. Start the standby guest before the document reaches the live guest. The live guest starts the handoff as soon as it sees the document and waits up to 24 hours for the standby.
 4. Each backup needs its own document from the Release workflow, with a new `sequence`. The live guest treats a document it has already handed off as done.
 5. A backup disk keeps working after the live guest moves to a later release. It still holds the seed. Keep it powered off unless the live machine is gone.
 
@@ -246,9 +246,9 @@ sudo cp "$r/backup.bin" "$u/upgrade.bin.partial" && sudo mv "$u/upgrade.bin.part
 echo "document in place"
 ```
 
-10. On the standby console, wait until it logs `migration target finished` and the guest stops. The capsule is on `backup-zns-state.img`, sealed to that machine. On the live console, mint stops for the handoff, then the log says `same-release backup accepted; mint hold cleared` and mint starts again.
+10. On the standby console, wait until it logs `migration target finished` and the guest stops. The capsule is on `backup-zns-state.img`, sealed to that machine. On the live console, the log says `same-release backup accepted; this mint keeps serving`.
 
-11. On the standby machine, close the session and unmount: `tmux kill-session -t zns-$net-backup; fusermount -u "$m/upgrade"; fusermount -u "$m/transport"`. On the live machine, once the live console says `Mint is up`, remove the backup document and the handshake files. The next backup and the next `migrate` from this tag need both directories empty.
+11. On the standby machine, close the session and unmount: `tmux kill-session -t zns-$net-backup; fusermount -u "$m/upgrade"; fusermount -u "$m/transport"`. On the live machine, once the live console shows that line, remove the backup document and the handshake files. The next backup and the next `migrate` from this tag need both directories empty.
 
 ```bash
 u="$hops/upgrade-from-$tag" t="$hops/transport-from-$tag"
@@ -259,7 +259,7 @@ for f in source.ready offer.bin attestation.bin encrypted_seed.bin source_attest
 find "$u" "$t" -mindepth 1   # must print nothing
 ```
 
-If the live guest restarts during the handoff, its mint stays stopped. Do not remove files by hand to bring it back. Ask first.
+If the live guest restarts during the handoff, its mint starts again as on any boot, and that backup attempt is over. The standby disk may already hold the seed: see rule 2. Ask first.
 
 ### Using the copy
 

@@ -4,11 +4,11 @@
 //! has passed /metrics, restart that process once three checks fail. Leave
 //! Zebra alone during its first sync. Start mint only while Zebra's /ready
 //! check is succeeding and the ceremony is complete. A migrate-source.hold
-//! file keeps mint stopped. A same-release backup source writes it before the
-//! handoff and removes it after the receipt. A move to another release writes
-//! it after the receipt, and this mint stays stopped for good. A
-//! migrate-target.hold file keeps a target's mint stopped from before its
-//! capsule lands until the source reports that its mint has stopped.
+//! file keeps mint stopped. A move to another release writes it after the
+//! receipt, and this mint stays stopped for good. A same-release backup
+//! target writes it before its capsule lands. A migrate-target.hold file
+//! keeps a target's mint stopped from before its capsule lands until the
+//! source reports that its mint has stopped.
 //! /run/backup-stopping keeps mint stopped as well. The backup guest writes that file before removing the hold and
 //! powering off. The file is on tmpfs, so the next boot does not have it.
 
