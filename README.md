@@ -125,7 +125,7 @@ There is no command for this. The steps below are typed by hand on two machines.
 1. Both machines check out this release's tag. The launch scripts must be the ones from the release the guests run.
 2. The standby ZNS disk is new and empty every time. A disk that holds `keys/zns_seed.capsule` starts a mint when it boots, also when it is booted as a backup target. Never boot such a disk while the live mint runs.
 3. Start the standby guest before the document reaches the live guest. The live guest starts the handoff as soon as it sees the document and waits up to 24 hours for the standby.
-4. Each backup needs its own document from the Release workflow, with a new `sequence`. The live guest treats a document it has already handed off as done.
+4. Each backup needs its own document from the Release workflow, with a new `sequence`. The live guest starts a handoff whenever a document is in place and the transport directory is empty, so after a backup remove the document before the handshake files, as step 11 does.
 5. A backup disk keeps working after the live guest moves to a later release. It still holds the seed. Keep it powered off unless the live machine is gone.
 
 ### Steps

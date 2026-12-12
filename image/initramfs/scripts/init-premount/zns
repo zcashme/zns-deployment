@@ -270,20 +270,6 @@ upgrade_ready() {
   [ -f "$dir/upgrade.toml" ] && [ -f "$dir/upgrade.bin" ] && [ -f "$dir/upgrade.bundle.jsonl" ]
 }
 
-# The source done line is the sequence, both measurements, and the artifact
-# hash. A same-release backup is another line for the same initrd.
-document_line() {
-  dir="$1"
-  seq=$(grep '^sequence = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  from=$(grep '^from_measurement = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  to=$(grep '^to_measurement = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  art=$(grep '^artifact_hash = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  if [ -z "$seq" ] || [ -z "$from" ] || [ -z "$to" ] || [ -z "$art" ]; then
-    return 0
-  fi
-  printf '%s|%s|%s|%s\n' "$seq" "$from" "$to" "$art"
-}
-
 # zns-migrate and the same-release decision both read this copy.
 # The 9p directory stays writable by the host.
 stage_document() {
@@ -351,15 +337,6 @@ ceremony_complete() {
 
 source_allowed() {
   [ -f "$STATE_DIR/keys/zns_seed.capsule" ] && ceremony_complete
-}
-
-already_done() {
-  line="$1"
-  [ -n "$line" ] || return 1
-  [ -f "$STATE_DIR/migrate-source.done" ] || return 1
-  done_line=""
-  IFS= read -r done_line <"$STATE_DIR/migrate-source.done" || true
-  [ "$done_line" = "$line" ]
 }
 
 # After the receipt, this mint stops for good. source.paused tells the target
@@ -466,6 +443,12 @@ watch_source() {
     sup=/upgrade
     strn=/migration
   fi
+  # A retired guest hands off nothing more. It only tells the target that
+  # its mint has stopped.
+  if [ -f "$STATE_DIR/migrate-source.hold" ]; then
+    stop_mint_for_good "$strn" || return
+    return
+  fi
   if [ "$source_wait" -eq 1 ]; then
     if channel_has "$strn" source.ready offer.bin attestation.bin encrypted_seed.bin \
       source_attestation.bin receipt.bin receipt_attestation.bin \
@@ -484,14 +467,6 @@ watch_source() {
   fi
   upgrade_ready "$sup" || return
   stage_document "$sup" || return
-  identity="$(document_line /run/zns-upgrade)"
-  [ -n "$identity" ] || return
-  if already_done "$identity"; then
-    if ! same_release /run/zns-upgrade/upgrade.toml; then
-      stop_mint_for_good "$strn" || return
-    fi
-    return
-  fi
   if channel_has "$strn" source.ready offer.bin attestation.bin encrypted_seed.bin \
     source_attestation.bin receipt.bin receipt_attestation.bin \
     zns_custody_manifest.toml; then
@@ -510,10 +485,10 @@ watch_source() {
     --timeout-secs 86400 >>"$STATE_DIR/log/migrate.log" 2>&1
   status=$?
   if [ "$status" -eq 0 ]; then
-    printf '%s\n' "$identity" >"$STATE_DIR/migrate-source.done.new" || return
-    mv "$STATE_DIR/migrate-source.done.new" "$STATE_DIR/migrate-source.done" || return
     if same_release /run/zns-upgrade/upgrade.toml; then
       log "same-release backup accepted; this mint keeps serving"
+      # The finished handoff's files are still in the transport directory.
+      source_wait=1
       return
     fi
     stop_mint_for_good "$strn" || return
