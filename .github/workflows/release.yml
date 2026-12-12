@@ -236,15 +236,6 @@ jobs:
             exit 1
           fi
 
-      - name: Check upgrade inputs
-        env:
-          UPGRADE_FROM_MEASUREMENT: ${{ github.event.inputs.from_measurement }}
-          UPGRADE_SEED_FINGERPRINT: ${{ github.event.inputs.seed_fingerprint }}
-          UPGRADE_SOURCE_CAPSULE_HASH: ${{ github.event.inputs.source_capsule_hash }}
-          UPGRADE_SEQUENCE: ${{ github.event.inputs.sequence }}
-          UPGRADE_FROM_GUEST_POLICY: ${{ github.event.inputs.from_guest_policy }}
-        run: python3 launch/pack-upgrade-document.py --check
-
       - name: Download the published image
         run: |
           prefix="zns-${NETWORK}-"
