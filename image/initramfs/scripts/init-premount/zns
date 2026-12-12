@@ -310,41 +310,6 @@ same_release() {
   [ -n "$from" ] && [ "$from" = "$to" ]
 }
 
-# A finished same-release backup leaves the hold file absent. The done file
-# can already be in place while the hold file is still there. The two
-# measurements stored in that done line decide. The upgrade directory is
-# not read again.
-clear_recorded_backup_hold() {
-  line=""
-  [ -f "$STATE_DIR/migrate-source.done" ] || return 0
-  IFS= read -r line <"$STATE_DIR/migrate-source.done" || return 0
-  oldifs=$IFS
-  IFS='|'
-  set -f
-  set -- $line
-  set +f
-  IFS=$oldifs
-  from=""
-  to=""
-  part=""
-  for part in "$@"; do
-    case "$part" in
-      'from_measurement = "'*)
-        from=${part#*\"}
-        from=${from%\"}
-        ;;
-      'to_measurement = "'*)
-        to=${part#*\"}
-        to=${to%\"}
-        ;;
-    esac
-  done
-  [ -n "$from" ] && [ "$from" = "$to" ] || return 0
-  [ -f "$STATE_DIR/migrate-source.hold" ] || return 0
-  rm -f "$STATE_DIR/migrate-source.hold" || return 1
-  log "same-release backup accepted; mint hold cleared"
-}
-
 # The supervisor is stopped before the hold file is removed. The disk that
 # remains has no hold file. A later boot of this release opens the capsule.
 # /run/backup-stopping is set first, and the supervisor treats that file as
@@ -536,9 +501,7 @@ watch_source() {
   identity="$(document_line /run/zns-upgrade)"
   [ -n "$identity" ] || return
   if already_done "$identity"; then
-    if same_release /run/zns-upgrade/upgrade.toml; then
-      clear_recorded_backup_hold || return
-    else
+    if ! same_release /run/zns-upgrade/upgrade.toml; then
       stop_mint_for_good "$strn" || return
     fi
     return
@@ -551,18 +514,7 @@ watch_source() {
     return
   fi
   rm -f "$strn/source.paused"
-  # A backup stops mint for the handoff. A move to another release does not:
-  # mint reads the capsule only at boot, and a restart would rescan the wallet.
-  if same_release /run/zns-upgrade/upgrade.toml; then
-    printf 'hold\n' >"$STATE_DIR/migrate-source.hold" || return
-    # The supervisor checks the hold file every 30s. Wait out one pass so mint
-    # is stopped before the capsule is read.
-    sleep 31 || return
-    if pidof zns-mint >/dev/null 2>&1; then
-      log "mint still running; migration will wait"
-      return
-    fi
-  fi
+  # Mint keeps serving through the handoff. It reads the capsule only at boot.
   log "running zns-migrate source"
   /usr/local/bin/zns-migrate source \
     --upgrade-document /run/zns-upgrade/upgrade.bin \
@@ -575,14 +527,12 @@ watch_source() {
     printf '%s\n' "$identity" >"$STATE_DIR/migrate-source.done.new" || return
     mv "$STATE_DIR/migrate-source.done.new" "$STATE_DIR/migrate-source.done" || return
     if same_release /run/zns-upgrade/upgrade.toml; then
-      clear_recorded_backup_hold || return
-      log "migration source finished"
+      log "same-release backup accepted; this mint keeps serving"
       return
     fi
     stop_mint_for_good "$strn" || return
     return
   fi
-  rm -f "$STATE_DIR/migrate-source.hold" || true
   log "migration source failed ($status); waiting for an empty transport directory"
   source_wait=1
 }
