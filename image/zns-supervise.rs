@@ -4,13 +4,12 @@
 //! has passed /metrics, restart that process once three checks fail. Leave
 //! Zebra alone during its first sync. Start mint only while Zebra's /ready
 //! check is succeeding and the ceremony is complete. A migrate-source.hold
-//! file keeps mint stopped. The source guest writes it before unsealing. A
-//! move to another release removes it after the seed is passed, then writes
-//! it again when the target guest has paused its mint. /run/mint-paused means this guest stopped
-//! mint after the wallet scan. The supervisor leaves that
-//! process alone until the file is gone. A same-release backup removes
-//! migrate-source.hold after the receipt is accepted. /run/backup-stopping keeps mint stopped
-//! as well. The backup guest writes that file before removing the hold and
+//! file keeps mint stopped. A same-release backup source writes it before the
+//! handoff and removes it after the receipt. A move to another release writes
+//! it after the receipt, and this mint stays stopped for good. A
+//! migrate-target.hold file keeps a target's mint stopped from before its
+//! capsule lands until the source reports that its mint has stopped.
+//! /run/backup-stopping keeps mint stopped as well. The backup guest writes that file before removing the hold and
 //! powering off. The file is on tmpfs, so the next boot does not have it.
 
 use std::fs::File;
@@ -44,7 +43,7 @@ const ZEBRA: &str = "/usr/local/bin/zebrad";
 const MINT: &str = "/usr/local/bin/zns-mint";
 const FORWARD: &str = "/usr/local/bin/zns-forward";
 const MIGRATE_HOLD: &str = "/state/migrate-source.hold";
-const MINT_PAUSED: &str = "/run/mint-paused";
+const TARGET_HOLD: &str = "/state/migrate-target.hold";
 const BACKUP_STOPPING: &str = "/run/backup-stopping";
 
 extern "C" {
@@ -264,11 +263,9 @@ fn ceremony_complete() -> bool {
 }
 
 fn migration_holds_mint() -> bool {
-    std::fs::metadata(MIGRATE_HOLD).is_ok() || std::fs::metadata(BACKUP_STOPPING).is_ok()
-}
-
-fn mint_paused() -> bool {
-    std::fs::metadata(MINT_PAUSED).is_ok()
+    std::fs::metadata(MIGRATE_HOLD).is_ok()
+        || std::fs::metadata(TARGET_HOLD).is_ok()
+        || std::fs::metadata(BACKUP_STOPPING).is_ok()
 }
 
 fn ensure_forward() {
@@ -288,9 +285,6 @@ impl Watch {
                 self.mint_ready = false;
                 self.mint_misses = 0;
             }
-            return;
-        }
-        if mint_paused() {
             return;
         }
         if !self.zebra_ready_now || !ceremony_complete() {
