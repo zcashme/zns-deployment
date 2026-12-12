@@ -270,10 +270,6 @@ upgrade_ready() {
   [ -f "$dir/upgrade.toml" ] && [ -f "$dir/upgrade.bin" ] && [ -f "$dir/upgrade.bundle.jsonl" ]
 }
 
-artifact_line() {
-  grep '^artifact_hash ' "$1/upgrade.toml" 2>/dev/null || true
-}
-
 # The source done line is the sequence, both measurements, and the artifact
 # hash. A same-release backup is another line for the same initrd.
 document_line() {
@@ -354,11 +350,7 @@ ceremony_complete() {
 }
 
 source_allowed() {
-  [ -f "$STATE_DIR/keys/zns_seed.capsule" ] || return 1
-  if ceremony_complete; then
-    return 0
-  fi
-  [ -f "$STATE_DIR/migrate-target.done" ]
+  [ -f "$STATE_DIR/keys/zns_seed.capsule" ] && ceremony_complete
 }
 
 already_done() {
@@ -400,9 +392,6 @@ release_target_hold() {
 }
 
 watch_target() {
-  if [ -f "$STATE_DIR/migrate-target.done" ]; then
-    return 0
-  fi
   if [ "$target_wait" -eq 1 ]; then
     if channel_has /migration offer.bin attestation.bin encrypted_seed.bin \
       source_attestation.bin receipt.bin receipt_attestation.bin \
@@ -414,8 +403,6 @@ watch_target() {
   fi
   upgrade_ready /upgrade || return
   stage_document /upgrade || return
-  artifact="$(artifact_line /run/zns-upgrade)"
-  [ -n "$artifact" ] || return
   # zns-migrate target waits for source.ready and reads that file when it is
   # already present. That file alone is this attempt. Any other channel file
   # is a previous attempt.
@@ -452,7 +439,6 @@ watch_target() {
     --timeout-secs 86400 >>"$STATE_DIR/log/migrate.log" 2>&1
   status=$?
   if [ "$status" -eq 0 ]; then
-    printf '%s\n' "$artifact" >"$STATE_DIR/migrate-target.done" || true
     log "migration target finished"
   fi
   # A same-release target is a backup. Once the capsule is on this disk the
@@ -758,7 +744,7 @@ KEYGEN_EXIT="$STATE_DIR/log/keygen.exit"
 if grep -q ' /upgrade-next ' /proc/mounts; then
   log "migration target: not running keygen"
   target_ticks=0
-  while [ ! -f "$STATE_DIR/migrate-target.done" ] && [ ! -f "$STATE_DIR/keys/zns_seed.capsule" ]; do
+  while [ ! -f "$STATE_DIR/keys/zns_seed.capsule" ]; do
     target_ticks=$((target_ticks + 1))
     if [ $((target_ticks % 12)) -eq 0 ]; then
       log "waiting for migration"
