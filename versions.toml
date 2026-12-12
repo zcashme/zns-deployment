@@ -20,28 +20,26 @@ zebra_db_format_previous = 28
 # zns-mint and zns-keygen choose the network at compile time.
 networks = ["mainnet", "testnet"]
 
-# zebrad at zebra_commit requires Rust 1.91.
+# The guest's programs, kernel and firmware build in StageX images of this
+# release, pinned by digest in image/Containerfile.
+stagex_release = "sx2026.11.1"
+
+# Rust for launch/pack-upgrade, which the upgrade job builds on the runner.
+# The guest's programs build with the StageX rustc instead.
 rust_version = "1.91.0"
 
-kernel_version = "7.0.0-15-generic"
-# Signed image supplies /boot/vmlinuz-7.0.0-15-generic. The modules package
-# supplies sev-guest.ko.zst, which depends on tsm_report.ko.zst.
-kernel_image_deb = "pool/main/l/linux-signed/linux-image-7.0.0-15-generic_7.0.0-15.15_amd64.deb"
-kernel_image_deb_sha256 = "5f9ee6a8900717b2110b8de9cf12e4f04c9593e212488847105c484adf2c2531"
-kernel_vmlinuz_sha256 = "8600a313d5d686f4b1a70e1cfb2e7606660a1f7b9a1a252e2ef2ae9cdfaa2b89"
-kernel_modules_deb = "pool/main/l/linux/linux-modules-7.0.0-15-generic_7.0.0-15.15_amd64.deb"
-kernel_modules_deb_sha256 = "e2994923c51d81fb0e4f48d56b8527cc5f86e3b3fbf9d210f11d6da6c71f93f5"
+# Built from source with the configuration in image/Containerfile.
+# kernel_vmlinuz_sha256 is the expected output: the build and every launch
+# refuse a vmlinuz with any other hash.
+kernel_version = "7.3.8"
+kernel_source_sha256 = "92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec"
+kernel_vmlinuz_sha256 = "a6943f65e84923fb5850544fc557741ba5aabc547ba9c2411e7930f9edf32712"
 
-# Guest tools and shared libraries. The package hashes are image/guest-debs.sha256.
-# Ubuntu 26.04 (resolute) amd64, the release that publishes kernel 7.0.0-15.
-# A dated snapshot: archive.ubuntu.com drops a version once a newer one is out,
-# and this date serves every package pinned here and in guest-debs.sha256.
-guest_archive = "https://snapshot.ubuntu.com/ubuntu/20261120T000000Z"
-
-# QEMU -bios file. /usr/share/ovmf/OVMF.amdsev.fd comes from this package.
-ovmf_deb = "pool/main/e/edk2-hwe/ovmf-amdsev-hwe_2025.11-3ubuntu8.2_all.deb"
-ovmf_deb_sha256 = "c38af8c8836ff73108ee449df9972381e9fcf47ab5e124ade836865f143691d6"
-ovmf_fd_sha256 = "a90ff0c9335690c8a82c89c71c71f082f7c8ed41bb6a4f017fbc90498092949b"
+# QEMU -bios file: edk2's OvmfPkg/AmdSev platform, built from source.
+# ovmf_fd_sha256 is the expected output, checked like kernel_vmlinuz_sha256.
+edk2_version = "202608"
+edk2_source_sha256 = "bac40812213576c3025cf780c33d882f9e087a44201b1cd28a07f6d1eb54b76a"
+ovmf_fd_sha256 = "2d81e636bc697743778309654209db4501e8f1130672f54fd0e479fbccc7bffe"
 
 sapling_spend_url = "https://download.z.cash/downloads/sapling-spend.params"
 sapling_output_url = "https://download.z.cash/downloads/sapling-output.params"

@@ -2,7 +2,7 @@
 
 Reproducible build of the ZNS SEV-SNP guest: the kernel, initramfs, and launch parameters whose bytes the TEE measures.
 
-`zns-mint`, `zns-keygen`, `zns-canon`, and `zns-migrate` are one workspace in [zns-mint](https://github.com/zcashme/zns-mint). `versions.toml` pins the zns-mint and Zebra commits this image builds and the Rust toolchain that compiles them. Chain data, the seed capsule, and logs stay on the host.
+`zns-mint`, `zns-keygen`, `zns-canon`, and `zns-migrate` are one workspace in [zns-mint](https://github.com/zcashme/zns-mint). `versions.toml` pins the zns-mint and Zebra commits this image builds, the kernel and edk2 sources, and the StageX release whose images compile them. Chain data, the seed capsule, and logs stay on the host.
 
 ## What the TEE measures
 
@@ -10,15 +10,30 @@ The digest covers the vCPU count, CPU family, model and stepping, guest features
 
 Memory size, the state disks, host port forwards, and 9p mounts are launch settings.
 
+## Rebuilding a release
+
+Everything the TEE measures is built from source: the six programs, the kernel, OVMF and the initrd. `image/Containerfile` compiles them inside [StageX](https://stagex.tools) images pinned by digest, offline once each source is fetched and checked against its pin. Any machine with Docker and buildx that builds a tag gets the same bytes, so anyone can check a release's measurement without trusting the machine that published it:
+
+```bash
+git checkout <tag>
+./image/build-image.sh mainnet
+./launch/install-snp-measure.sh
+./launch/measure-guest.sh
+cat build/snp-measurement.txt
+```
+
+The last line must equal `zns-mainnet-snp-measurement.txt` on that release. Each hash the build prints must equal the same file's hash in the release's `zns-mainnet-SHA256SUMS`, where the published names start with `zns-mainnet-` and drop a leading `zns-` (`bin/zns-mint` is `zns-mainnet-mint`). For testnet, build `testnet` and compare the `zns-testnet-` files. `.github/workflows/reproduce.yml` makes the same check on two different runners for every change to the build.
+
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `versions.toml` | Networks, commits, toolchain, kernel, OVMF |
-| `image/build-image.sh` | Fetch zns-mint and Zebra, build one network's binaries, write `build/zns-initrd.img` |
-| `image/guest-debs.sha256` | BusyBox, kmod, and the shared libraries |
+| `versions.toml` | Networks, commits, StageX release, kernel and edk2 sources, expected kernel and OVMF hashes |
+| `image/Containerfile` | Build the six programs, the kernel, OVMF and the initrd from source in StageX images pinned by digest |
+| `image/build-image.sh` | Run `image/Containerfile` with the `versions.toml` pins; write `build/` |
 | `image/configs/zebrad.toml` | Zebra config baked into the initrd; the build fills in the network and ports |
 | `image/initramfs/scripts/init-premount/zns` | PID 1 |
+| `image/initramfs/scripts/udhcpc` | DHCP hook: sets the address and route, writes `/run/net-<interface>.conf` |
 | `launch/guest-config.sh` | Settings shared by the measurement and the launch |
 | `launch/measure-guest.sh` | Expected measurement |
 | `launch/print-guest-config.sh` | Settings for the manifest and the upgrade packer |
@@ -29,8 +44,9 @@ Memory size, the state disks, host port forwards, and 9p mounts are launch setti
 | `launch/install-zebra-snapshot` | Put that snapshot on a new target Zebra disk |
 | `launch/launch-target` | Boot the target guest against the live hop |
 | `launch/migrate` | Fetch the release, boot the target, publish the upgrade, record the tag after `receipt.bin` |
-| `launch/prepare-host` | Install QEMU, sshfs, tmux, gh, and the pinned kernel and OVMF |
+| `launch/prepare-host` | Install QEMU, sshfs, tmux, gh; download this release's kernel and OVMF |
 | `.github/workflows/release.yml` | Build, measure, and attest each network; publish one release |
+| `.github/workflows/reproduce.yml` | Build the mainnet image on two runners and fail unless the bytes match |
 
 Each network has its own directory under the hops directory, `zns-hops/mainnet` and `zns-hops/testnet`. `current` in that directory is the tag of the live guest for that network. It advances when a migration writes `receipt.bin`. A later `migrate` may name an older tag. The same directory holds that network's images, logs, snapshots, and upgrade and transport directories.
 
@@ -54,22 +70,19 @@ Each network has two pairs of host ports. The guest itself listens on 9465 and 9
 
 Run this on the host, from a checkout of the release you are moving to or launching: `git checkout <tag>`. Signing in and out of GitHub is covered separately. The hops directory on this host is `/home/ubuntu/zns-hops/<network>`. The file `current` in that directory is the release that is live for that network.
 
-The release has the initrd but not the kernel and OVMF. `launch-guest.sh` boots `build/vmlinuz` and `build/OVMF.amdsev.fd` from this checkout and refuses them unless they match `versions.toml`. `./image/build-image.sh <network>` writes both. Without a full build, take them from the pinned Ubuntu packages:
+`launch-guest.sh` boots `build/vmlinuz` and `build/OVMF.amdsev.fd` from this checkout and refuses them unless they match `kernel_vmlinuz_sha256` and `ovmf_fd_sha256` in `versions.toml`. `sudo ./launch/prepare-host` downloads both from this tag's release. Without it, take them by hand:
 
 ```bash
 pin() { sed -n "s/^$1 = \"\(.*\)\"/\1/p" versions.toml; }
-mkdir -p build/debs
-curl -fsSL -o build/debs/kernel.deb "$(pin guest_archive)/$(pin kernel_image_deb)"
-curl -fsSL -o build/debs/ovmf.deb "$(pin guest_archive)/$(pin ovmf_deb)"
-echo "$(pin kernel_image_deb_sha256)  build/debs/kernel.deb" | sha256sum -c
-echo "$(pin ovmf_deb_sha256)  build/debs/ovmf.deb" | sha256sum -c
-dpkg-deb -x build/debs/kernel.deb build/debs/kernel
-dpkg-deb -x build/debs/ovmf.deb build/debs/ovmf
-cp "build/debs/kernel/boot/vmlinuz-$(pin kernel_version)" build/vmlinuz
-cp build/debs/ovmf/usr/share/ovmf/OVMF.amdsev.fd build/OVMF.amdsev.fd
+tag="$(git describe --tags --exact-match)"
+mkdir -p build
+curl -fsSL -o build/vmlinuz "https://github.com/zcashme/zns-deployment/releases/download/${tag}/zns-mainnet-vmlinuz"
+curl -fsSL -o build/OVMF.amdsev.fd "https://github.com/zcashme/zns-deployment/releases/download/${tag}/zns-mainnet-OVMF.amdsev.fd"
 echo "$(pin kernel_vmlinuz_sha256)  build/vmlinuz" | sha256sum -c
 echo "$(pin ovmf_fd_sha256)  build/OVMF.amdsev.fd" | sha256sum -c
 ```
+
+The kernel and OVMF are the same for both networks.
 
 The first guest is started once. Point it at the two disk images already on the host. This command does not create or replace them. It downloads and verifies the release's initrd for this network, starts the guest in tmux session `zns-<network>-source`, and writes the console to `logs/<tag>.console` in that network's directory.
 

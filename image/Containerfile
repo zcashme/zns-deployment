@@ -1,0 +1,286 @@
+# The measured guest for one network, built from source in StageX images
+# pinned by digest: the six programs, the kernel, the SNP firmware, and the
+# initrd. image/build-image.sh passes the versions.toml pins as build
+# arguments; run it rather than this file.
+#
+# Every stage runs without network access once its sources are fetched, so
+# two machines that start from the same pins produce the same bytes.
+
+FROM stagex/user-protobuf:sx2026.11.1@sha256:7339a98ff6b4633b41ed6c005561c9cbc2c638564993219bcdea0adb3e642a58 AS protobuf
+FROM stagex/user-abseil-cpp:sx2026.11.1@sha256:88aae99c1083d207d3e2ae723006c83590bf4f4f1fa851838fcf6f1bd0999405 AS abseil
+FROM stagex/core-make:sx2026.11.1@sha256:224e0158be845e591c1ebfedc3bda2495e7b45efff94674f9c5d6d8b08a59918 AS make
+FROM stagex/core-cmake:sx2026.11.1@sha256:67b9c9755f86d949580de49b3f7d1a58627f1eb8bae32a90fdf11f07f0c953f1 AS cmake
+FROM stagex/core-perl:sx2026.11.1@sha256:5d3031aa9cb926d40f6778fbdafe6721c2d9a2d223656946ba204c5dec0ea225 AS perl
+FROM stagex/user-elfutils:sx2026.11.1@sha256:5e9b6e2f3cad3c021ffa476ec867062657c525cfdc7f324669e74b466f6a63d4 AS elfutils
+FROM stagex/core-openssl:sx2026.11.1@sha256:ef5159f30dd8c7c69fea779e609a50b0b0f3b47021c05595ae8f5467d41bf1d2 AS openssl
+FROM stagex/core-ncurses:sx2026.11.1@sha256:75ff2773ec899b83185e6050d9bf5c80d54459531d708adca8dbab9f6189cb2f AS ncurses
+FROM stagex/core-busybox:sx2026.11.1@sha256:a094d1b5ad06943713e75849248d7f89546d15a3e74f42ec5b8f02375fd3706d AS busybox
+FROM stagex/pallet-python:sx2026.11.1@sha256:d3344beb595068e0918c5455a47cc8b744550228953d6fd278028e053b1f1860 AS python
+FROM stagex/core-bash:sx2026.11.1@sha256:f1e9107e8b2ce20c33dc47bf335d345bd337c51298efc7ca0e7805c3b8845bab AS bash
+FROM stagex/core-nasm:sx2026.11.1@sha256:0aab284bb4710b28a6f6449ce4434c378e643166960ac27b778b890c84215543 AS nasm
+FROM stagex/user-acpica:sx2026.11.1@sha256:e6dab161f4b76b378809f85b7009ecd5f2df5f526a8c363ab0e4cff84701e705 AS acpica
+FROM stagex/core-util-linux:sx2026.11.1@sha256:3fb52dc65ef1c441de100512bc980bdcb5127cbd3f41e37dbff39d5743d9ab65 AS utillinux
+
+# ---- The six programs: static musl binaries ---------------------------------
+
+FROM stagex/pallet-rust:sx2026.11.1@sha256:ffaa0e80e1f45d2111dd4edaac64b49307fc946d8a165d5b3249904127cc69ad AS builder
+COPY --from=protobuf / /
+COPY --from=abseil / /
+COPY --from=make / /
+COPY --from=cmake / /
+COPY --from=perl / /
+ENV CARGO_HOME=/cargo \
+    CARGO_INCREMENTAL=0 \
+    SOURCE_DATE_EPOCH=1 \
+    CC=clang CXX=clang++ CXXSTDLIB=c++ \
+    TARGET=x86_64-unknown-linux-musl
+
+FROM builder AS mint
+ARG NETWORK
+ARG MINT_REPO
+ARG MINT_COMMIT
+ADD ${MINT_REPO}#${MINT_COMMIT} /build
+WORKDIR /build
+# zns-mint's rust-toolchain.toml names a channel; the StageX rustc is the pin.
+RUN rm -f rust-toolchain.toml && cargo fetch --locked --target "$TARGET"
+ENV RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=/build=. --remap-path-prefix=/cargo=cargo"
+# Without -p, cargo resolves features for every workspace member, and the
+# zns-mint it builds is neither the testnet nor the mainnet binary.
+RUN --network=none <<'EOF'
+set -eu
+case "$NETWORK" in
+  testnet) features="--features testnet" ;;
+  mainnet) features="" ;;
+  *) echo "NETWORK must be mainnet or testnet" >&2; exit 1 ;;
+esac
+for bin in zns-mint zns-keygen; do
+  cargo build --frozen --release --target "$TARGET" -p "$bin" --bin "$bin" $features
+done
+cargo build --frozen --release --target "$TARGET" -p zns-migrate --bin zns-migrate
+mkdir -p /out
+for bin in zns-mint zns-keygen zns-migrate; do
+  cp "target/$TARGET/release/$bin" /out/
+done
+EOF
+
+FROM builder AS zebra
+ARG ZEBRA_REPO
+ARG ZEBRA_COMMIT
+ARG ZEBRA_VERSION
+ARG ZEBRA_DB_FORMAT
+ARG ZEBRA_DB_FORMAT_PREVIOUS
+ADD ${ZEBRA_REPO}#${ZEBRA_COMMIT} /build
+WORKDIR /build
+# The state directory this build opens is state/v<DATABASE_FORMAT_VERSION>,
+# and it moves state/v<one less> on first start. The hops tools rely on both.
+RUN <<'EOF'
+set -eu
+version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' zebrad/Cargo.toml | head -n 1)"
+[ "$version" = "$ZEBRA_VERSION" ] || { echo "zebrad is $version, versions.toml says $ZEBRA_VERSION" >&2; exit 1; }
+format="$(sed -n 's/^const DATABASE_FORMAT_VERSION: u64 = \([0-9][0-9]*\);/\1/p' zebra-state/src/constants.rs | head -n 1)"
+[ "$format" = "$ZEBRA_DB_FORMAT" ] || { echo "zebra DATABASE_FORMAT_VERSION is ${format:-missing}, versions.toml says $ZEBRA_DB_FORMAT" >&2; exit 1; }
+grep -q 'let old_major_db_ver = major_db_ver - 1;' zebra-state/src/service/finalized_state/disk_db.rs ||
+  { echo "zebra no longer moves the previous state/v directory by subtracting one" >&2; exit 1; }
+[ "$ZEBRA_DB_FORMAT_PREVIOUS" = "$((format - 1))" ] ||
+  { echo "zebra_db_format_previous is $ZEBRA_DB_FORMAT_PREVIOUS; this zebra moves state/v$((format - 1))" >&2; exit 1; }
+rm -f rust-toolchain.toml
+cargo fetch --locked --target "$TARGET"
+EOF
+# libzcash_script's build script links -lstdc++; StageX has libc++.
+RUN mkdir /shim && ln -s /usr/lib/libc++.a /shim/libstdc++.a
+ENV RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=/build=. --remap-path-prefix=/cargo=cargo -L native=/shim -C link-arg=-l:libc++abi.a"
+RUN --network=none cargo build --frozen --release --target "$TARGET" -p zebrad --features indexer,prometheus \
+ && mkdir -p /out && cp "target/$TARGET/release/zebrad" /out/
+
+# These two programs have no dependencies, so rustc compiles them directly.
+FROM builder AS helpers
+COPY image/zns-supervise.rs image/metrics-forward.rs /build/
+WORKDIR /build
+RUN --network=none <<'EOF'
+set -eu
+mkdir -p /out
+flags="--edition 2021 -D warnings -C opt-level=3 -C strip=symbols --target $TARGET -C target-feature=+crt-static --remap-path-prefix=/build=."
+rustc $flags -o /out/zns-supervise zns-supervise.rs
+rustc $flags -o /out/zns-forward metrics-forward.rs
+EOF
+
+FROM builder AS bins
+COPY --from=mint /out/ /out/
+COPY --from=zebra /out/ /out/
+COPY --from=helpers /out/ /out/
+RUN --network=none <<'EOF'
+set -eu
+cd /out
+for bin in *; do
+  if llvm-readelf --program-headers "$bin" | grep -q INTERP; then echo "$bin has an ELF interpreter" >&2; exit 1; fi
+  if llvm-readelf --dynamic "$bin" | grep -q '(NEEDED)'; then echo "$bin needs a shared library" >&2; exit 1; fi
+done
+EOF
+
+# ---- The kernel: no modules; SEV-SNP guest support built in -----------------
+
+FROM stagex/pallet-gcc-gnu-gnu:sx2026.11.1@sha256:7d9bad63fafe72a3934a6efea9f742bf3a610a169bd401533a2b57c45efa2f2d AS tools
+COPY --from=elfutils / /
+COPY --from=openssl / /
+COPY --from=ncurses / /
+
+FROM tools AS kernel
+ARG KERNEL_VERSION
+ARG KERNEL_SOURCE_SHA256
+ADD --checksum=sha256:${KERNEL_SOURCE_SHA256} https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${KERNEL_VERSION}.tar.xz /tmp/linux.tar.xz
+ENV KBUILD_BUILD_USER=zns KBUILD_BUILD_HOST=zns KBUILD_BUILD_TIMESTAMP="Thu Jan 1 00:00:00 UTC 1970" KBUILD_BUILD_VERSION=1 SOURCE_DATE_EPOCH=0
+WORKDIR /build
+RUN --network=none <<'EOF'
+set -eu
+ln -s /bin/sh /bin/bash
+tar -xJf /tmp/linux.tar.xz --strip-components=1
+# objtool's crash handler takes a SIGSTKSZ signal stack, which musl fixes at a
+# size too small for CPUs with large vector state (AVX-512): there objtool
+# stops with "sigaltstack failed". This changes the build tool, not the kernel.
+sed -i 's/SIGSTKSZ/(1 << 18)/g' tools/objtool/signal.c
+make ARCH=x86_64 x86_64_defconfig
+make ARCH=x86_64 kvm_guest.config
+# SEV-SNP guest support and the attestation report device, the two state
+# disks (virtio-blk, ext4), the upgrade and transport shares (9p over virtio),
+# and sysrq for the init's power-off. All built in: the image has no modules.
+required="64BIT EXPERT PRINTK BUG MULTIUSER FUTEX EPOLL SIGNALFD TIMERFD EVENTFD FILE_LOCKING POSIX_TIMERS
+ ADVISE_SYSCALLS MEMBARRIER BINFMT_ELF BINFMT_SCRIPT PCI PCI_MSI ACPI CPU_SUP_AMD SMP HYPERVISOR_GUEST PARAVIRT
+ KVM_GUEST AMD_MEM_ENCRYPT VIRT_DRIVERS SEV_GUEST EFI EFI_STUB RELOCATABLE RANDOMIZE_BASE CPU_MITIGATIONS
+ STACKPROTECTOR STACKPROTECTOR_STRONG STRICT_KERNEL_RWX BLK_DEV_INITRD DEVTMPFS PROC_FS SYSFS SHMEM TMPFS
+ VIRTIO_MENU VIRTIO VIRTIO_PCI NET NETDEVICES NET_CORE INET UNIX PACKET VIRTIO_NET TTY SERIAL_8250
+ SERIAL_8250_CONSOLE BLOCK VIRTIO_BLK EXT4_FS NETWORK_FILESYSTEMS NET_9P NET_9P_VIRTIO 9P_FS MAGIC_SYSRQ"
+for option in $required; do scripts/config --enable "$option"; done
+scripts/config --disable UNWINDER_ORC --disable MODULES --disable COREDUMP --disable DEBUG_INFO \
+ --disable LOCALVERSION_AUTO --set-str LOCALVERSION ''
+make ARCH=x86_64 olddefconfig
+for option in $required TSM_REPORTS; do
+  grep -qx "CONFIG_$option=y" .config || { echo "kernel config is missing $option" >&2; exit 1; }
+done
+if grep -E '^CONFIG_(MODULES|COREDUMP)=y' .config; then exit 1; fi
+make ARCH=x86_64 -j"$(nproc)" bzImage
+gcc -O2 -o /usr/bin/gen_init_cpio usr/gen_init_cpio.c
+mkdir /out
+cp arch/x86/boot/bzImage /out/vmlinuz
+cp .config /out/kernel.config
+EOF
+
+# ---- The SNP firmware: OVMF's AmdSev platform, which checks the kernel,
+# initrd and command line against the hashes QEMU puts in measured memory.
+# After StageX's own user-edk2 recipe, which builds the plain OVMF platform.
+
+FROM stagex/pallet-clang-gnu-busybox:sx2026.11.1@sha256:20f02219400b2b911fc687106c61090bf20879a5f74bf794c5589b7bd8acc2d2 AS firmware
+COPY --from=python . /
+COPY --from=bash . /
+COPY --from=ncurses . /
+COPY --from=nasm . /
+COPY --from=acpica . /
+COPY --from=utillinux . /
+ARG EDK2_VERSION
+ARG EDK2_SOURCE_SHA256
+ADD --checksum=sha256:${EDK2_SOURCE_SHA256} https://github.com/tianocore/edk2/archive/refs/tags/edk2-stable${EDK2_VERSION}.tar.gz /f/edk2.tar.gz
+# The submodules edk2's release tarball leaves out, at the commits StageX pins.
+ADD --checksum=sha256:529043b15cffa5f36077a4d0af83f3de399807181d607441d734196d889b641f https://www.openssl.org/source/openssl-3.5.1.tar.gz /f/openssl.tar.gz
+ADD --checksum=sha256:9fda3b9a78343ab2be6f06ce6396536e7e065abac29b47c8eb2e42cbb4c4f00b https://github.com/MIPI-Alliance/public-mipi-sys-t/archive/370b5944c046bab043dd8b133727b2135af7747a.tar.gz /f/mipisyst.tar.gz
+ADD --checksum=sha256:b5c7e7c54e013c168f4aae036e59912785f11b4aeebd57f6165a14e879b9a82c https://github.com/Mbed-TLS/mbedtls/archive/8c89224991adff88d53cd380f42a2baa36f91454.tar.gz /f/mbedtls.tar.gz
+ADD --checksum=sha256:962aefeeddb130deeb68c6c60c4848ddedd09d7715ed1ba8a8dadabd032d6232 https://github.com/DMTF/libspdm/archive/50924a4c8145fc721e17208f55814d2b38766fe6.tar.gz /f/libspdm.tar.gz
+WORKDIR /edk2
+ENV WORKSPACE=/edk2 PACKAGES_PATH=/edk2 EDK_TOOLS_PATH=/edk2/BaseTools PYTHONPATH=/edk2/BaseTools/Source/Python PYTHON_COMMAND=python3 \
+    PATH=/edk2/BaseTools/BinWrappers/PosixLike/:/usr/local/bin:/usr/bin:/bin \
+    CFLAGS="-Wno-unknown-warning-option -Wno-unneeded-internal-declaration" SOURCE_DATE_EPOCH=0
+RUN --network=none <<'EOF'
+set -eu
+tar -xzf /f/edk2.tar.gz --strip-components=1
+for pair in openssl:CryptoPkg/Library/OpensslLib/openssl mbedtls:CryptoPkg/Library/MbedTlsLib/mbedtls \
+  libspdm:SecurityPkg/DeviceSecurity/SpdmLib/libspdm mipisyst:MdePkg/Library/MipiSysTLib/mipisyst; do
+  name="${pair%%:*}"
+  dir="${pair#*:}"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  tar -xzf "/f/$name.tar.gz" --strip-components=1 -C "$dir"
+done
+# As StageX's recipe: no Brotli, and nasm 3 pushes a qword in 64-bit mode.
+sed -i '/^  BrotliCompress /d' BaseTools/Source/C/GNUmakefile
+sed -i -e 's/push    strict dword %\[Vector\]/push    strict qword %[Vector]/' \
+  -e 's/push    strict dword 0      ; 0 will be fixed/push    strict qword 0      ; 0 will be fixed/' \
+  UefiCpuPkg/Library/CpuExceptionHandlerLib/X64/ExceptionHandlerAsm.nasm
+sed -i '/BrotliCustomDecompressLib/d' MdeModulePkg/MdeModulePkg.dec
+make -C BaseTools >/dev/null
+cp BaseTools/Conf/tools_def.template Conf/tools_def.txt
+cp BaseTools/Conf/build_rule.template Conf/build_rule.txt
+cp BaseTools/Conf/target.template Conf/target.txt
+# The AmdSev platform embeds a GRUB image unless grub.efi already exists; an
+# empty one leaves GRUB out, as Kata, Debian and Contrast do.
+touch OvmfPkg/AmdSev/Grub/grub.efi
+python3 BaseTools/Source/Python/build/build.py -b RELEASE -a X64 -t CLANGPDB \
+  -p OvmfPkg/AmdSev/AmdSevX64.dsc -n "$(nproc)" >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
+mkdir /out
+cp Build/AmdSev/RELEASE_CLANGPDB/FV/OVMF.fd /out/OVMF.amdsev.fd
+EOF
+
+# ---- The initrd --------------------------------------------------------------
+
+FROM kernel AS initramfs
+ARG NETWORK
+ARG RELEASE=
+ARG SAPLING_SPEND_URL
+ARG SAPLING_SPEND_SHA256
+ARG SAPLING_OUTPUT_URL
+ARG SAPLING_OUTPUT_SHA256
+ADD --checksum=sha256:${SAPLING_SPEND_SHA256} ${SAPLING_SPEND_URL} /r/sapling-spend.params
+ADD --checksum=sha256:${SAPLING_OUTPUT_SHA256} ${SAPLING_OUTPUT_URL} /r/sapling-output.params
+COPY --from=busybox /usr/bin/busybox /r/
+COPY --from=bins /out/ /r/
+COPY image/initramfs/scripts/init-premount/zns image/initramfs/scripts/udhcpc /r/
+COPY image/configs/zebrad.toml /r/
+RUN --network=none <<'EOF'
+set -eu
+cd /r
+case "$NETWORK" in
+  testnet) net=Testnet p2p='[::]:18233' rpc=127.0.0.1:18232 indexer=127.0.0.1:18230 lwd=127.0.0.1:19067 ;;
+  mainnet) net=Mainnet p2p='[::]:8233' rpc=127.0.0.1:8232 indexer=127.0.0.1:8230 lwd=127.0.0.1:9067 ;;
+  *) echo "NETWORK must be mainnet or testnet" >&2; exit 1 ;;
+esac
+for pair in "@ZEBRA_NETWORK@=$net" "@ZEBRA_P2P@=$p2p" "@ZEBRA_RPC@=$rpc" "@ZEBRA_INDEXER@=$indexer" "@ZEBRA_LIGHTWALLETD@=$lwd"; do
+  key="${pair%%=*}"
+  [ "$(grep -c "$key" zebrad.toml)" = 1 ] || { echo "image/configs/zebrad.toml must name $key once" >&2; exit 1; }
+  sed -i "s#$key#${pair#*=}#" zebrad.toml
+done
+if grep -v '^#' zebrad.toml | grep -q '@'; then echo "zebrad.toml has an unfilled value" >&2; exit 1; fi
+# One line, the release tag. The guest prints it on the serial console.
+printf '%s\n' "$RELEASE" > zns-release
+printf '#!/bin/sh\nexec /scripts/init-premount/zns\n' > init
+{
+  for dir in bin sbin dev etc etc/zebra proc sys run tmp root root/.zcash-params state scripts \
+    scripts/init-premount usr usr/bin usr/sbin usr/local usr/local/bin usr/share usr/share/udhcpc \
+    var var/lib var/lib/zebra; do
+    echo "dir /$dir 755 0 0"
+  done
+  echo "nod /dev/console 600 0 0 c 5 1"
+  echo "file /usr/bin/busybox /r/busybox 755 0 0"
+  # The init names its tools without a path; every applet is on PATH.
+  for applet in $(/r/busybox --list); do
+    [ "$applet" = busybox ] || echo "slink /usr/bin/$applet busybox 777 0 0"
+  done
+  echo "slink /bin/sh ../usr/bin/busybox 777 0 0"
+  for program in zns-mint zns-keygen zns-migrate zebrad zns-supervise zns-forward; do
+    echo "file /usr/local/bin/$program /r/$program 755 0 0"
+  done
+  echo "file /init /r/init 755 0 0"
+  echo "file /scripts/init-premount/zns /r/zns 755 0 0"
+  echo "file /usr/share/udhcpc/default.script /r/udhcpc 755 0 0"
+  echo "file /etc/zebra/zebrad.toml /r/zebrad.toml 644 0 0"
+  echo "file /etc/zns-release /r/zns-release 644 0 0"
+  echo "file /root/.zcash-params/sapling-spend.params /r/sapling-spend.params 644 0 0"
+  echo "file /root/.zcash-params/sapling-output.params /r/sapling-output.params 644 0 0"
+} > /r/list
+mkdir /initrd
+gen_init_cpio -t 0 /r/list | gzip -n -9 > /initrd/zns-initrd.img
+EOF
+
+# ---- Output ------------------------------------------------------------------
+
+FROM scratch AS guest
+COPY --from=bins /out/ /bin/
+COPY --from=kernel /out/ /
+COPY --from=firmware /out/ /
+COPY --from=initramfs /initrd/ /

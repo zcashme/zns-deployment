@@ -5,11 +5,13 @@
 #
 # Installs QEMU, sshfs, tmux, gh, and the disk and snapshot tools. Writes
 # user_allow_other so a standby guest can use the SSH mounts. Downloads the
-# pinned kernel and OVMF into build/ and checks their hashes. Gives the
-# operator passwordless sudo, which the tmux session needs to start QEMU.
+# kernel and OVMF that this checkout's release published into build/ and
+# checks them against versions.toml. Gives the operator passwordless sudo,
+# which the tmux session needs to start QEMU.
 #
-# The initrd comes from the release. This command does not install Rust or
-# build the image. Signing in to GitHub is separate. The machine must be
+# Run it from a checkout of a release tag, or set ZNS_RELEASE to the tag. The
+# initrd comes from the release too, through fetch-release. This command does
+# not build the image. Signing in to GitHub is separate. The machine must be
 # the pinned EPYC CPU and must already expose /dev/kvm and /dev/sev.
 set -euo pipefail
 
@@ -67,32 +69,35 @@ pin_quoted() {
   printf '%s' "$line"
 }
 
-archive="$(pin_quoted guest_archive)"
-kernel_deb="$(pin_quoted kernel_image_deb)"
-kernel_deb_sha="$(pin_quoted kernel_image_deb_sha256)"
-kernel_ver="$(pin_quoted kernel_version)"
 vmlinuz_sha="$(pin_quoted kernel_vmlinuz_sha256)"
-ovmf_deb="$(pin_quoted ovmf_deb)"
-ovmf_deb_sha="$(pin_quoted ovmf_deb_sha256)"
 ovmf_fd_sha="$(pin_quoted ovmf_fd_sha256)"
-for val in "$archive" "$kernel_deb" "$kernel_deb_sha" "$kernel_ver" "$vmlinuz_sha" \
-  "$ovmf_deb" "$ovmf_deb_sha" "$ovmf_fd_sha"; do
+network="$(grep -E '^networks[[:space:]]*=' "$ROOT/versions.toml" | grep -oE '"[a-z]+"' | head -n 1 | tr -d '"')"
+for val in "$vmlinuz_sha" "$ovmf_fd_sha" "$network"; do
   if [[ -z "$val" ]]; then
-    echo "versions.toml is missing a kernel or OVMF pin" >&2
+    echo "versions.toml is missing kernel_vmlinuz_sha256, ovmf_fd_sha256 or networks" >&2
     exit 1
   fi
 done
+tag="${ZNS_RELEASE:-$(git -c safe.directory="$ROOT" -C "$ROOT" describe --tags --exact-match 2>/dev/null || true)}"
+if [[ "$tag" != v* ]]; then
+  echo "check out a release tag, or set ZNS_RELEASE, to fetch its kernel and OVMF" >&2
+  exit 1
+fi
+repo="${ZNS_REPO:-zcashme/zns-deployment}"
 
 sha256_file() {
   sha256sum "$1" | awk '{ print $1 }'
 }
 
-fetch_deb() {
-  local url="$1" dest="$2" expected="$3" got
+# The kernel and OVMF are the same for every network; take the first one's.
+# versions.toml pins their hashes, so the download needs no other check.
+fetch_pinned() {
+  local name="$1" dest="$2" expected="$3" url got
   if [[ -f "$dest" ]] && [[ "$(sha256_file "$dest")" == "$expected" ]]; then
     echo "keeping $dest"
     return
   fi
+  url="https://github.com/${repo}/releases/download/${tag}/zns-${network}-${name}"
   echo "downloading $url"
   curl -fsSL -o "$dest.partial" "$url"
   got="$(sha256_file "$dest.partial")"
@@ -104,22 +109,9 @@ fetch_deb() {
   mv "$dest.partial" "$dest"
 }
 
-debs="$ROOT/build/debs"
-mkdir -p "$debs" "$debs/kernel" "$debs/ovmf"
-fetch_deb "${archive}/${kernel_deb}" "$debs/kernel.deb" "$kernel_deb_sha"
-fetch_deb "${archive}/${ovmf_deb}" "$debs/ovmf.deb" "$ovmf_deb_sha"
-dpkg-deb -x "$debs/kernel.deb" "$debs/kernel"
-dpkg-deb -x "$debs/ovmf.deb" "$debs/ovmf"
-cp "$debs/kernel/boot/vmlinuz-${kernel_ver}" "$ROOT/build/vmlinuz"
-cp "$debs/ovmf/usr/share/ovmf/OVMF.amdsev.fd" "$ROOT/build/OVMF.amdsev.fd"
-if [[ "$(sha256_file "$ROOT/build/vmlinuz")" != "$vmlinuz_sha" ]]; then
-  echo "vmlinuz sha256 does not match versions.toml" >&2
-  exit 1
-fi
-if [[ "$(sha256_file "$ROOT/build/OVMF.amdsev.fd")" != "$ovmf_fd_sha" ]]; then
-  echo "OVMF sha256 does not match versions.toml" >&2
-  exit 1
-fi
+mkdir -p "$ROOT/build"
+fetch_pinned vmlinuz "$ROOT/build/vmlinuz" "$vmlinuz_sha"
+fetch_pinned OVMF.amdsev.fd "$ROOT/build/OVMF.amdsev.fd" "$ovmf_fd_sha"
 echo "kernel: $ROOT/build/vmlinuz"
 echo "OVMF: $ROOT/build/OVMF.amdsev.fd"
 
