@@ -390,11 +390,6 @@ ceremony_complete() {
 
 source_allowed() {
   [ -f "$STATE_DIR/keys/zns_seed.capsule" ] || return 1
-  # rebind.hold is left on a disk whose rebind started and never finished.
-  # That disk stays held. No release writes the file any more.
-  if [ -f "$STATE_DIR/rebind.hold" ]; then
-    return 1
-  fi
   if ceremony_complete; then
     return 0
   fi
