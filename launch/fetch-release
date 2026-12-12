@@ -7,16 +7,18 @@
 # zns-<network>-*. Writes them without the prefix under
 # $ZNS_HOPS/<network>/images/<tag>/release/: zns-initrd.img, snp-measurement.txt,
 # release-manifest.json, and, when the release has them for this network,
-# the upgrade document and the same-release backup document. Each document
+# vmlinuz and OVMF.amdsev.fd, the upgrade document and the same-release
+# backup document. Each document
 # is upgrade.toml or backup.toml, the .bin beside it, and the attestation
 # bundle.
 # Does not boot a guest and does not publish those files into a live
 # upgrade directory.
 #
 # Each file must be attested by this repo's release workflow on that tag.
-# The manifest must name this network, the measurement, and the initrd's
-# hash. Each document's toml must match its .bin, and its artifact_hash
-# and to_measurement must be this initrd and measurement. A backup
+# The manifest must name this network, the measurement, and the hashes of the
+# initrd and, when present, the kernel and OVMF. Each document's toml must
+# match its .bin, and its artifact_hash and to_measurement must be this initrd
+# and measurement. A backup
 # document's two measurements are equal.
 # Files already on disk are reused only when each one has the SHA-256 the
 # release publishes now, and they are verified again the same way.
@@ -61,6 +63,12 @@ required=(
   "${prefix}snp-measurement.txt snp-measurement.txt"
   "${prefix}release-manifest.json release-manifest.json"
 )
+# Releases built from source publish the kernel and OVMF they were measured
+# with. Earlier releases boot the ones in the checkout's build/ directory.
+kernel=(
+  "${prefix}vmlinuz vmlinuz"
+  "${prefix}OVMF.amdsev.fd OVMF.amdsev.fd"
+)
 upgrade=(
   "${prefix}upgrade.bin upgrade.bin"
   "${prefix}upgrade.toml upgrade.toml"
@@ -83,13 +91,21 @@ attest() {
 verify_release() {
   # The cache check calls this inside an if, where set -e does not apply, so
   # every step returns on failure itself.
-  local dir="$1" with_upgrade="$2" with_backup="$3" path verified
+  local dir="$1" with_upgrade="$2" with_backup="$3" with_kernel="$4" path verified
   for path in "$dir/zns-initrd.img" "$dir/snp-measurement.txt" "$dir/release-manifest.json"; do
     if [[ -L "$path" || ! -f "$path" ]]; then
       echo "missing release file $path" >&2
       return 1
     fi
   done
+  if [[ "$with_kernel" -eq 1 ]]; then
+    for path in "$dir/vmlinuz" "$dir/OVMF.amdsev.fd"; do
+      if [[ -L "$path" || ! -f "$path" ]]; then
+        echo "missing release file $path" >&2
+        return 1
+      fi
+    done
+  fi
   if [[ "$with_upgrade" -eq 1 ]]; then
     for path in "$dir/upgrade.bin" "$dir/upgrade.toml"; do
       if [[ -L "$path" || ! -f "$path" ]]; then
@@ -117,6 +133,11 @@ verify_release() {
     rm -rf "$verified"
     return 1
   fi
+  if [[ "$with_kernel" -eq 1 ]] && { ! attest "$dir/vmlinuz" "$verified/vmlinuz.json" ||
+    ! attest "$dir/OVMF.amdsev.fd" "$verified/ovmf.json"; }; then
+    rm -rf "$verified"
+    return 1
+  fi
   if [[ "$with_upgrade" -eq 1 ]] && ! attest "$dir/upgrade.bin" "$verified/upgrade.json"; then
     rm -rf "$verified"
     return 1
@@ -125,10 +146,10 @@ verify_release() {
     rm -rf "$verified"
     return 1
   fi
-  if ! python3 - "$dir" "$tag" "$network" "$with_upgrade" "$verified/upgrade.json" "$dir/upgrade.bundle.jsonl" "$with_backup" "$verified/backup.json" <<'PY'
+  if ! python3 - "$dir" "$tag" "$network" "$with_upgrade" "$verified/upgrade.json" "$dir/upgrade.bundle.jsonl" "$with_backup" "$verified/backup.json" "$with_kernel" <<'PY'
 import hashlib, json, pathlib, struct, sys, tomllib
 
-directory, tag, network, with_upgrade, verified_path, bundle_path, with_backup, backup_verified = sys.argv[1:]
+directory, tag, network, with_upgrade, verified_path, bundle_path, with_backup, backup_verified, with_kernel = sys.argv[1:]
 root = pathlib.Path(directory)
 initrd = (root / "zns-initrd.img").read_bytes()
 initrd_sha = hashlib.sha256(initrd).digest()
@@ -139,10 +160,16 @@ if manifest.get("network") != network:
     raise SystemExit(f"release manifest network is {manifest.get('network')!r}, this host is {network}")
 if manifest.get("tee_measurement") != measurement:
     raise SystemExit("release manifest tee_measurement does not match snp-measurement.txt")
-initrd_name = f"zns-{network}-initrd.img"
-listed = [a for a in manifest.get("artifacts", []) if a.get("name") == initrd_name]
-if len(listed) != 1 or listed[0].get("sha256") != initrd_sha.hex():
-    raise SystemExit(f"release manifest does not list this {initrd_name}")
+def require_listed(local_name, published_name):
+    digest = hashlib.sha256((root / local_name).read_bytes()).hexdigest()
+    listed = [a for a in manifest.get("artifacts", []) if a.get("name") == published_name]
+    if len(listed) != 1 or listed[0].get("sha256") != digest:
+        raise SystemExit(f"release manifest does not list this {published_name}")
+
+require_listed("zns-initrd.img", f"zns-{network}-initrd.img")
+if with_kernel == "1":
+    require_listed("vmlinuz", f"zns-{network}-vmlinuz")
+    require_listed("OVMF.amdsev.fd", f"zns-{network}-OVMF.amdsev.fd")
 
 def check_document(bin_name, toml_name, verified_file, bundle_out, same_release):
     blob = (root / bin_name).read_bytes()
@@ -243,6 +270,16 @@ for entry in "${required[@]}"; do
     exit 1
   fi
 done
+with_kernel=0
+if has_asset "${kernel[0]%% *}" || has_asset "${kernel[1]%% *}"; then
+  for entry in "${kernel[@]}"; do
+    if ! has_asset "${entry%% *}"; then
+      echo "release $tag has no ${entry%% *}" >&2
+      exit 1
+    fi
+  done
+  with_kernel=1
+fi
 with_upgrade=0
 if has_asset "${upgrade[0]%% *}" || has_asset "${upgrade[1]%% *}"; then
   for entry in "${upgrade[@]}"; do
@@ -265,6 +302,9 @@ if has_asset "${backup[0]%% *}" || has_asset "${backup[1]%% *}"; then
 fi
 
 files=("${required[@]}")
+if [[ "$with_kernel" -eq 1 ]]; then
+  files+=("${kernel[@]}")
+fi
 if [[ "$with_upgrade" -eq 1 ]]; then
   files+=("${upgrade[@]}")
 fi
@@ -283,6 +323,9 @@ cache_matches() {
     got="$(sha256sum "$local_path" | awk '{ print $1 }')"
     [[ "$got" == "$want" ]] || return 1
   done
+  if [[ "$with_kernel" -eq 0 && -e "$release_dir/vmlinuz" ]]; then
+    return 1
+  fi
   if [[ "$with_upgrade" -eq 0 && -e "$release_dir/upgrade.bin" ]]; then
     return 1
   fi
@@ -291,7 +334,7 @@ cache_matches() {
   fi
 }
 
-if cache_matches && verify_release "$release_dir" "$with_upgrade" "$with_backup"; then
+if cache_matches && verify_release "$release_dir" "$with_upgrade" "$with_backup" "$with_kernel"; then
   echo "${network} release files already in $release_dir"
   exit 0
 fi
@@ -309,7 +352,7 @@ operator_gh release download "$tag" -R "$ZNS_REPO" "${patterns[@]}" -D "$tmp"
 for entry in "${files[@]}"; do
   mv "$tmp/${entry%% *}" "$tmp/${entry#* }"
 done
-if ! verify_release "$tmp" "$with_upgrade" "$with_backup"; then
+if ! verify_release "$tmp" "$with_upgrade" "$with_backup" "$with_kernel"; then
   echo "release $tag did not verify for $network" >&2
   exit 1
 fi
@@ -318,11 +361,16 @@ install_file() {
   cp "$tmp/$1" "$release_dir/$1.partial"
   mv "$release_dir/$1.partial" "$release_dir/$1"
 }
+rm -f "$release_dir/vmlinuz" "$release_dir/OVMF.amdsev.fd"
 rm -f "$release_dir/upgrade.bin" "$release_dir/upgrade.toml" "$release_dir/upgrade.bundle.jsonl"
 rm -f "$release_dir/backup.bin" "$release_dir/backup.toml" "$release_dir/backup.bundle.jsonl"
 install_file zns-initrd.img
 install_file snp-measurement.txt
 install_file release-manifest.json
+if [[ "$with_kernel" -eq 1 ]]; then
+  install_file vmlinuz
+  install_file OVMF.amdsev.fd
+fi
 if [[ "$with_upgrade" -eq 1 ]]; then
   install_file upgrade.toml
   install_file upgrade.bundle.jsonl

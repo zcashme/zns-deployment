@@ -55,6 +55,14 @@ fi
 
 "$HERE/fetch-release" "$to"
 initrd="$hops/images/${to}/release/zns-initrd.img"
+# A release built from source carries the kernel and OVMF it was measured
+# with; launch-guest.sh still checks both against this checkout's pins.
+if [[ -z "${KERNEL:-}" && -s "$hops/images/${to}/release/vmlinuz" ]]; then
+  KERNEL="$hops/images/${to}/release/vmlinuz"
+fi
+if [[ -z "${OVMF:-}" && -s "$hops/images/${to}/release/OVMF.amdsev.fd" ]]; then
+  OVMF="$hops/images/${to}/release/OVMF.amdsev.fd"
+fi
 if [[ ! -s "$initrd" || -L "$initrd" ]]; then
   echo "missing $initrd" >&2
   exit 1

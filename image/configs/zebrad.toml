@@ -1,4 +1,4 @@
-# build-image.sh fills the @...@ values for the network it builds and
+# image/Containerfile fills the @...@ values for the network it builds and
 # copies the result into the guest at /etc/zebra/zebrad.toml.
 # The listeners match zns-mint and zns-keygen built for that network.
 # indexer_listen_addr requires zebrad built with --features indexer.

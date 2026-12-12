@@ -82,8 +82,6 @@ jobs:
       matrix:
         network: ${{ fromJSON(needs.networks.outputs.list) }}
     env:
-      SCCACHE_GHA_ENABLED: "on"
-      RUSTC_WRAPPER: sccache
       NETWORK: ${{ matrix.network }}
     steps:
       - name: Checkout
@@ -91,44 +89,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install build packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential ca-certificates cmake curl git \
-            libssl-dev pkg-config protobuf-compiler python3 python3-venv zstd
-
-      - name: Read Rust pin
-        id: rust
-        run: |
-          version="$(sed -n 's/^rust_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' versions.toml | head -n 1)"
-          test -n "$version"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # v1
-        with:
-          toolchain: ${{ steps.rust.outputs.version }}
-
-      - name: Run sccache-cache
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-
-      - name: Cache guest downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            build/kernel
-            build/ovmf
-          key: guest-downloads-${{ hashFiles('versions.toml') }}
-
+      # image/Containerfile compiles everything inside StageX images pinned by
+      # digest, without the runner's toolchain and without a build cache.
       - name: Build guest image
         env:
           ZNS_RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: ./image/build-image.sh "$NETWORK"
-
-      - name: sccache stats
-        if: always()
-        run: ${SCCACHE_PATH} --show-stats
 
       - name: Install SNP measurement tool
         run: ./launch/install-snp-measure.sh
@@ -145,6 +111,9 @@ jobs:
           rm -rf "$out"
           mkdir -p "$out"
           cp build/zns-initrd.img "$out/${prefix}initrd.img"
+          # The host boots this kernel and OVMF; prepare-host downloads them.
+          cp build/vmlinuz "$out/${prefix}vmlinuz"
+          cp build/OVMF.amdsev.fd "$out/${prefix}OVMF.amdsev.fd"
           for path in build/bin/*; do
             name="$(basename "$path")"
             cp "$path" "$out/${prefix}${name#zns-}"
@@ -172,8 +141,8 @@ jobs:
               key, val = line.split("=", 1)
               pins[key.strip()] = val.strip().strip('"')
 
-          # The initrd and every build/bin program, by their published names.
-          names = [f"{prefix}initrd.img"]
+          # The measured files and every build/bin program, by their published names.
+          names = [f"{prefix}initrd.img", f"{prefix}vmlinuz", f"{prefix}OVMF.amdsev.fd"]
           for path in sorted((root / "build" / "bin").iterdir()):
               short = path.name.removeprefix("zns-")
               names.append(f"{prefix}{short}")
@@ -195,7 +164,8 @@ jobs:
               "zebra_commit": pins.get("zebra_commit", ""),
               "zebra_version": pins.get("zebra_version", ""),
               "kernel_version": pins.get("kernel_version", ""),
-              "rust_version": pins.get("rust_version", ""),
+              "edk2_version": pins.get("edk2_version", ""),
+              "stagex_release": pins.get("stagex_release", ""),
               "artifacts": artifacts,
               "launch": {
                   "kernel": params["kernel"],

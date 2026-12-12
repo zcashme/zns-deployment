@@ -2,7 +2,7 @@
 
 Reproducible build of the ZNS SEV-SNP guest: the kernel, initramfs, and launch parameters whose bytes the TEE measures.
 
-`zns-mint`, `zns-keygen`, `zns-canon`, and `zns-migrate` are one workspace in [zns-mint](https://github.com/zcashme/zns-mint). `versions.toml` pins the zns-mint and Zebra commits this image builds and the Rust toolchain that compiles them. Chain data, the seed capsule, and logs stay on the host.
+`zns-mint`, `zns-keygen`, `zns-canon`, and `zns-migrate` are one workspace in [zns-mint](https://github.com/zcashme/zns-mint). `versions.toml` pins the zns-mint and Zebra commits this image builds, the kernel and edk2 sources, and the StageX release whose images compile them. Chain data, the seed capsule, and logs stay on the host.
 
 ## What the TEE measures
 
@@ -10,27 +10,43 @@ The digest covers the vCPU count, CPU family, model and stepping, guest features
 
 Memory size, the state disks, host port forwards, and 9p mounts are launch settings.
 
+## Rebuilding a release
+
+`image/Containerfile` builds everything the TEE measures from source, in [StageX](https://stagex.tools) images pinned by digest. Any machine with Docker and buildx gets the same bytes, so anyone can check a release:
+
+```bash
+git checkout <tag>
+./image/build-image.sh mainnet
+./launch/install-snp-measure.sh
+./launch/measure-guest.sh
+cat build/snp-measurement.txt
+```
+
+The output must equal the release's `zns-mainnet-snp-measurement.txt`. The measurement covers the kernel, OVMF and the initrd with every program in it, so this one value checks them all. For testnet, build `testnet`. `.github/workflows/reproduce.yml` builds on two runners and compares the bytes on every change to the build.
+
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `versions.toml` | Networks, commits, toolchain, kernel, OVMF |
-| `image/build-image.sh` | Fetch zns-mint and Zebra, build one network's binaries, write `build/zns-initrd.img` |
-| `image/guest-debs.sha256` | BusyBox, kmod, and the shared libraries |
+| `versions.toml` | Networks, commits, StageX release, kernel and edk2 sources, expected kernel and OVMF hashes |
+| `image/Containerfile` | Build the six programs, the kernel, OVMF and the initrd from source in StageX images pinned by digest |
+| `image/build-image.sh` | Run `image/Containerfile` with the `versions.toml` pins; write `build/` |
 | `image/configs/zebrad.toml` | Zebra config baked into the initrd; the build fills in the network and ports |
 | `image/initramfs/scripts/init-premount/zns` | PID 1 |
+| `image/initramfs/scripts/udhcpc` | DHCP hook: sets the address and route, writes `/run/net-<interface>.conf` |
 | `launch/guest-config.sh` | Settings shared by the measurement and the launch |
 | `launch/measure-guest.sh` | Expected measurement |
 | `launch/print-guest-config.sh` | Settings for the manifest and the upgrade packer |
 | `launch/launch-guest.sh` | QEMU command |
 | `launch/launch-genesis` | Fetch the release and boot the first guest, upgrade and transport directories mounted |
-| `launch/fetch-release` | Download and verify one tag's files for this host's network |
+| `launch/fetch-release` | Download and verify one tag's files for this host's network, including its kernel and OVMF |
 | `launch/fetch-zebra-snapshot` | Download a Zebra snapshot this build can open |
 | `launch/install-zebra-snapshot` | Put that snapshot on a new target Zebra disk |
 | `launch/launch-target` | Boot the target guest against the live hop |
 | `launch/migrate` | Fetch the release, boot the target, publish the upgrade, record the tag after `receipt.bin` |
-| `launch/prepare-host` | Install QEMU, sshfs, tmux, gh, and the pinned kernel and OVMF |
+| `launch/prepare-host` | Install QEMU, sshfs, tmux and gh |
 | `.github/workflows/release.yml` | Build, measure, and attest each network; publish one release |
+| `.github/workflows/reproduce.yml` | Build the mainnet image on two runners and fail unless the bytes match |
 
 Each network has its own directory under the hops directory, `zns-hops/mainnet` and `zns-hops/testnet`. `current` in that directory is the tag of the live guest for that network. It advances when a migration writes `receipt.bin`. A later `migrate` may name an older tag. The same directory holds that network's images, logs, snapshots, and upgrade and transport directories.
 
@@ -54,22 +70,7 @@ Each network has two pairs of host ports. The guest itself listens on 9465 and 9
 
 Run this on the host, from a checkout of the release you are moving to or launching: `git checkout <tag>`. Signing in and out of GitHub is covered separately. The hops directory on this host is `/home/ubuntu/zns-hops/<network>`. The file `current` in that directory is the release that is live for that network.
 
-The release has the initrd but not the kernel and OVMF. `launch-guest.sh` boots `build/vmlinuz` and `build/OVMF.amdsev.fd` from this checkout and refuses them unless they match `versions.toml`. `./image/build-image.sh <network>` writes both. Without a full build, take them from the pinned Ubuntu packages:
-
-```bash
-pin() { sed -n "s/^$1 = \"\(.*\)\"/\1/p" versions.toml; }
-mkdir -p build/debs
-curl -fsSL -o build/debs/kernel.deb "$(pin guest_archive)/$(pin kernel_image_deb)"
-curl -fsSL -o build/debs/ovmf.deb "$(pin guest_archive)/$(pin ovmf_deb)"
-echo "$(pin kernel_image_deb_sha256)  build/debs/kernel.deb" | sha256sum -c
-echo "$(pin ovmf_deb_sha256)  build/debs/ovmf.deb" | sha256sum -c
-dpkg-deb -x build/debs/kernel.deb build/debs/kernel
-dpkg-deb -x build/debs/ovmf.deb build/debs/ovmf
-cp "build/debs/kernel/boot/vmlinuz-$(pin kernel_version)" build/vmlinuz
-cp build/debs/ovmf/usr/share/ovmf/OVMF.amdsev.fd build/OVMF.amdsev.fd
-echo "$(pin kernel_vmlinuz_sha256)  build/vmlinuz" | sha256sum -c
-echo "$(pin ovmf_fd_sha256)  build/OVMF.amdsev.fd" | sha256sum -c
-```
+`fetch-release` downloads a release's kernel and OVMF with its initrd, and `launch-genesis` and `launch-target` boot them. A release from before the StageX build has neither; its guest boots `build/vmlinuz` and `build/OVMF.amdsev.fd`, which the `prepare-host` of that release's checkout downloads. Either way `launch-guest.sh` refuses a kernel or OVMF that does not match this checkout's `versions.toml`.
 
 The first guest is started once. Point it at the two disk images already on the host. This command does not create or replace them. It downloads and verifies the release's initrd for this network, starts the guest in tmux session `zns-<network>-source`, and writes the console to `logs/<tag>.console` in that network's directory.
 
@@ -111,7 +112,7 @@ On a new machine, from a checkout of this release:
 sudo ./launch/prepare-host
 ```
 
-That installs QEMU, sshfs, tmux, gh, and the tools that format a disk and unpack a Zebra snapshot. It writes the pinned kernel and OVMF into `build/`. Signing in to GitHub is covered separately.
+That installs QEMU, sshfs, tmux, gh, and the tools that format a disk and unpack a Zebra snapshot. Each release's kernel and OVMF come with it through `fetch-release`. Signing in to GitHub is covered separately.
 
 ## Backup
 
@@ -212,12 +213,14 @@ ls -l "$d/backup-zns-state.img" "$d/backup-zebra-state.img"
 
 `mkfs.ext4` without `-F` asks before it formats a file that already holds a file system. Answer no and stop. The last line must list both disks.
 
-8. On the standby machine, start the guest and leave it waiting. The two `backup-next` directories are empty and stay empty. Mainnet's backup ports are `29465` and `29999`. Testnet's are `30465` and `30999`. `MEM`, `KERNEL`, and `OVMF` are passed on when they are set in this shell.
+8. On the standby machine, start the guest and leave it waiting. The two `backup-next` directories are empty and stay empty. Mainnet's backup ports are `29465` and `29999`. Testnet's are `30465` and `30999`. `MEM`, `KERNEL`, and `OVMF` are passed on when they are set in this shell. Unless they are, a release that carries its own kernel and OVMF boots those from `$d/release`.
 
 ```bash
 case $net in mainnet) mp=29465 zp=29999 ;; testnet) mp=30465 zp=30999 ;; esac
 n="$hops/backup-next/$tag" c="$hops/logs/backup-$tag.console"
 mkdir -p "$n/upgrade" "$n/transport" "$hops/logs" && touch "$c"
+[ -z "${KERNEL:-}" ] && [ -s "$d/release/vmlinuz" ] && KERNEL="$d/release/vmlinuz"
+[ -z "${OVMF:-}" ] && [ -s "$d/release/OVMF.amdsev.fd" ] && OVMF="$d/release/OVMF.amdsev.fd"
 extra=""; for v in MEM KERNEL OVMF; do [ -n "${!v:-}" ] && extra="$extra $v=${!v}"; done
 sudo -n true && echo "sudo ok" || echo "STOP: this account needs passwordless sudo (prepare-host sets it)"
 tmux new-session -d -s zns-$net-backup "sudo -n env$extra \

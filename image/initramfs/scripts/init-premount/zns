@@ -66,12 +66,6 @@ mount -t tmpfs tmpfs /run 2>/dev/null || true
 /usr/bin/busybox mount -t sysfs sysfs /sys ||
   fatal "failed to mount sysfs on /sys"
 
-/usr/bin/insmod /lib/modules/$(uname -r)/kernel/drivers/virt/coco/guest/tsm_report.ko.zst ||
-  fatal "failed to load tsm_report"
-
-/usr/bin/insmod /lib/modules/$(uname -r)/kernel/drivers/virt/coco/sev-guest/sev-guest.ko.zst ||
-  fatal "failed to load sev-guest"
-
 [ -e /dev/sev-guest ] ||
   fatal "/dev/sev-guest is unavailable"
 
@@ -112,7 +106,7 @@ ip link set "$NIC" up || fatal "could not bring up $NIC"
 log "requesting DHCP lease"
 dhcp_ok=0
 for _try in 1 2 3; do
-  if ipconfig -c dhcp -t 30 "$NIC"; then
+  if udhcpc -i "$NIC" -n -q -t 6 -T 5; then
     dhcp_ok=1
     break
   fi
@@ -226,16 +220,6 @@ start_keygen() {
   KEYGEN_PID=$!
 }
 
-load_9p() {
-  kver="$(uname -r)"
-  base="/lib/modules/$kver"
-  /usr/bin/insmod "$base/kernel/fs/netfs/netfs.ko.zst" || fatal "failed to load netfs"
-  /usr/bin/insmod "$base/kernel/net/9p/9pnet.ko.zst" || fatal "failed to load 9pnet"
-  /usr/bin/insmod "$base/kernel/fs/9p/9p.ko.zst" || fatal "failed to load 9p"
-  /usr/bin/insmod "$base/kernel/net/9p/9pnet_virtio.ko.zst" || fatal "failed to load 9pnet_virtio"
-  sleep 1 || fatal "sleep failed"
-}
-
 mount_one_9p() {
   tag="$1"
   dest="$2"
@@ -250,7 +234,6 @@ mount_one_9p() {
 }
 
 mount_9p() {
-  load_9p
   for dev in /sys/bus/virtio/devices/virtio*; do
     [ -e "$dev/mount_tag" ] || continue
     tag=""
