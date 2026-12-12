@@ -480,7 +480,6 @@ watch_target() {
   fi
   log "running zns-migrate target"
   /usr/local/bin/zns-migrate target \
-    --manifest /run/zns-upgrade/upgrade.toml \
     --upgrade-document /run/zns-upgrade/upgrade.bin \
     --attestation-bundle /run/zns-upgrade/upgrade.bundle.jsonl \
     --transport-dir /migration \
@@ -566,7 +565,6 @@ watch_source() {
   fi
   log "running zns-migrate source"
   /usr/local/bin/zns-migrate source \
-    --manifest /run/zns-upgrade/upgrade.toml \
     --upgrade-document /run/zns-upgrade/upgrade.bin \
     --attestation-bundle /run/zns-upgrade/upgrade.bundle.jsonl \
     --transport-dir "$strn" \
