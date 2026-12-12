@@ -33,7 +33,7 @@ rust_version = "1.91.0"
 # refuse a vmlinuz with any other hash.
 kernel_version = "7.3.8"
 kernel_source_sha256 = "92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec"
-kernel_vmlinuz_sha256 = "a6943f65e84923fb5850544fc557741ba5aabc547ba9c2411e7930f9edf32712"
+kernel_vmlinuz_sha256 = "6800417bc2d36a08ecc1276d3e4eef535e016375b04dcf5765765f2cc37a5db2"
 
 # QEMU -bios file: edk2's OvmfPkg/AmdSev platform, built from source.
 # ovmf_fd_sha256 is the expected output, checked like kernel_vmlinuz_sha256.

@@ -58,6 +58,33 @@ if [[ -z "$release" ]]; then
   echo "no release tag; the guest will not name a release on the console" >&2
 fi
 
+# Read every pin before the build: an empty or missing one must stop it here,
+# not reach docker as an empty build argument.
+args=()
+for key in \
+  mint_repo \
+  mint_commit \
+  zebra_repo \
+  zebra_commit \
+  zebra_version \
+  zebra_db_format \
+  zebra_db_format_previous \
+  kernel_version \
+  kernel_source_sha256 \
+  edk2_version \
+  edk2_source_sha256 \
+  sapling_spend_url \
+  sapling_spend_sha256 \
+  sapling_output_url \
+  sapling_output_sha256; do
+  value="$(toml_get "$key")"
+  if [[ -z "$value" ]]; then
+    echo "versions.toml ${key} is empty" >&2
+    exit 1
+  fi
+  args+=(--build-arg "$(tr '[:lower:]' '[:upper:]' <<<"$key")=${value}")
+done
+
 out="$BUILD/image-${NETWORK}"
 rm -rf "$out"
 docker buildx build \
@@ -67,21 +94,7 @@ docker buildx build \
   --output "type=local,dest=${out}" \
   --build-arg "NETWORK=${NETWORK}" \
   --build-arg "RELEASE=${release}" \
-  --build-arg "MINT_REPO=$(toml_get mint_repo)" \
-  --build-arg "MINT_COMMIT=$(toml_get mint_commit)" \
-  --build-arg "ZEBRA_REPO=$(toml_get zebra_repo)" \
-  --build-arg "ZEBRA_COMMIT=$(toml_get zebra_commit)" \
-  --build-arg "ZEBRA_VERSION=$(toml_get zebra_version)" \
-  --build-arg "ZEBRA_DB_FORMAT=$(toml_get zebra_db_format)" \
-  --build-arg "ZEBRA_DB_FORMAT_PREVIOUS=$(toml_get zebra_db_format_previous)" \
-  --build-arg "KERNEL_VERSION=$(toml_get kernel_version)" \
-  --build-arg "KERNEL_SOURCE_SHA256=$(toml_get kernel_source_sha256)" \
-  --build-arg "EDK2_VERSION=$(toml_get edk2_version)" \
-  --build-arg "EDK2_SOURCE_SHA256=$(toml_get edk2_source_sha256)" \
-  --build-arg "SAPLING_SPEND_URL=$(toml_get sapling_spend_url)" \
-  --build-arg "SAPLING_SPEND_SHA256=$(toml_get sapling_spend_sha256)" \
-  --build-arg "SAPLING_OUTPUT_URL=$(toml_get sapling_output_url)" \
-  --build-arg "SAPLING_OUTPUT_SHA256=$(toml_get sapling_output_sha256)" \
+  "${args[@]}" \
   "$ROOT"
 
 sha256_file() {

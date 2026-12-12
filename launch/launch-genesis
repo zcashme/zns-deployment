@@ -63,6 +63,14 @@ fi
 if [[ -z "${INITRD:-}" ]]; then
   "$HERE/fetch-release" "$version"
   INITRD="$hops/images/${version}/release/zns-initrd.img"
+  # A release built from source carries the kernel and OVMF it was measured
+  # with; launch-guest.sh still checks both against this checkout's pins.
+  if [[ -z "${KERNEL:-}" && -s "$hops/images/${version}/release/vmlinuz" ]]; then
+    KERNEL="$hops/images/${version}/release/vmlinuz"
+  fi
+  if [[ -z "${OVMF:-}" && -s "$hops/images/${version}/release/OVMF.amdsev.fd" ]]; then
+    OVMF="$hops/images/${version}/release/OVMF.amdsev.fd"
+  fi
 fi
 if [[ ! -s "$INITRD" || -L "$INITRD" ]]; then
   echo "missing $INITRD, or it is a symlink" >&2

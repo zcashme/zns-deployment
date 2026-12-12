@@ -143,20 +143,32 @@ make ARCH=x86_64 kvm_guest.config
 # SEV-SNP guest support and the attestation report device, the two state
 # disks (virtio-blk, ext4), the upgrade and transport shares (9p over virtio),
 # and sysrq for the init's power-off. All built in: the image has no modules.
+# The hardening options follow the kernel self-protection recommendations.
 required="64BIT EXPERT PRINTK BUG MULTIUSER FUTEX EPOLL SIGNALFD TIMERFD EVENTFD FILE_LOCKING POSIX_TIMERS
  ADVISE_SYSCALLS MEMBARRIER BINFMT_ELF BINFMT_SCRIPT PCI PCI_MSI ACPI CPU_SUP_AMD SMP HYPERVISOR_GUEST PARAVIRT
  KVM_GUEST AMD_MEM_ENCRYPT VIRT_DRIVERS SEV_GUEST EFI EFI_STUB RELOCATABLE RANDOMIZE_BASE CPU_MITIGATIONS
  STACKPROTECTOR STACKPROTECTOR_STRONG STRICT_KERNEL_RWX BLK_DEV_INITRD DEVTMPFS PROC_FS SYSFS SHMEM TMPFS
  VIRTIO_MENU VIRTIO VIRTIO_PCI NET NETDEVICES NET_CORE INET UNIX PACKET VIRTIO_NET TTY SERIAL_8250
- SERIAL_8250_CONSOLE BLOCK VIRTIO_BLK EXT4_FS NETWORK_FILESYSTEMS NET_9P NET_9P_VIRTIO 9P_FS MAGIC_SYSRQ"
+ SERIAL_8250_CONSOLE BLOCK VIRTIO_BLK EXT4_FS NETWORK_FILESYSTEMS NET_9P NET_9P_VIRTIO 9P_FS MAGIC_SYSRQ
+ HARDENED_USERCOPY FORTIFY_SOURCE INIT_ON_ALLOC_DEFAULT_ON SLAB_FREELIST_HARDENED SLAB_FREELIST_RANDOM
+ LIST_HARDENED BUG_ON_DATA_CORRUPTION SECURITY_LOCKDOWN_LSM LOCK_DOWN_KERNEL_FORCE_CONFIDENTIALITY"
+# Nothing the six programs use: 32-bit and x32 binaries, kexec, /dev/mem, BPF,
+# user namespaces, USB, modules and core dumps. A serial BREAK must not reach
+# sysrq; the init enables it in /proc only to power off.
+forbidden="MODULES COREDUMP IA32_EMULATION X86_X32_ABI KEXEC KEXEC_FILE DEVMEM BPF_SYSCALL USER_NS
+ USB_SUPPORT MAGIC_SYSRQ_SERIAL"
 for option in $required; do scripts/config --enable "$option"; done
-scripts/config --disable UNWINDER_ORC --disable MODULES --disable COREDUMP --disable DEBUG_INFO \
- --disable LOCALVERSION_AUTO --set-str LOCALVERSION ''
+for option in $forbidden; do scripts/config --disable "$option"; done
+scripts/config --disable UNWINDER_ORC --disable DEBUG_INFO --disable LOCALVERSION_AUTO --set-str LOCALVERSION '' \
+ --set-val MAGIC_SYSRQ_DEFAULT_ENABLE 0x0
 make ARCH=x86_64 olddefconfig
 for option in $required TSM_REPORTS; do
   grep -qx "CONFIG_$option=y" .config || { echo "kernel config is missing $option" >&2; exit 1; }
 done
-if grep -E '^CONFIG_(MODULES|COREDUMP)=y' .config; then exit 1; fi
+for option in $forbidden; do
+  if grep -qx "CONFIG_$option=y" .config; then echo "kernel config has $option" >&2; exit 1; fi
+done
+grep -qx 'CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0' .config || { echo "sysrq is enabled by default" >&2; exit 1; }
 make ARCH=x86_64 -j"$(nproc)" bzImage
 gcc -O2 -o /usr/bin/gen_init_cpio usr/gen_init_cpio.c
 mkdir /out
