@@ -77,6 +77,7 @@ if [[ ! -s "$INITRD" || -L "$INITRD" ]]; then
   exit 1
 fi
 INITRD="$(realpath "$INITRD")"
+disk_id_block "$zns_img" || exit 1
 # A local build skips the release checks. Its baked Zebra config still has to
 # name this host's network.
 if ! built="$(gzip -dc "$INITRD" | cpio -i --quiet --to-stdout etc/zebra/zebrad.toml |
@@ -132,7 +133,7 @@ runner="$hops/logs/${version}.launch"
   # sudo -n starts the session with a clean environment. These are the
   # launch settings an operator may set; launch-guest.sh checks the measured
   # ones (KERNEL, OVMF) against versions.toml.
-  for var in KERNEL OVMF MEM; do
+  for var in KERNEL OVMF MEM ID_BLOCK ID_AUTH; do
     if [[ -n "${!var:-}" ]]; then
       printf 'export %s=%q\n' "$var" "${!var}"
     fi

@@ -79,6 +79,7 @@ mkdir -p "$hops/images/${to}"
 
 zns_img="$hops/images/${to}/zns-state.img"
 zebra_img="$hops/images/${to}/zebra-state.img"
+disk_id_block "$zns_img" || exit 1
 
 # A rollback can name a tag whose guest still runs, for example as
 # zns-<network>-previous, or whose disks a genesis guest uses. Two guests
@@ -170,7 +171,7 @@ runner="$hops/logs/${to}.launch"
   printf 'export ZNS_MINT_FWD=%q\n' "$mint_fwd"
   printf 'export ZNS_ZEBRA_FWD=%q\n' "$zebra_fwd"
   printf 'export ZNS_9P=%q\n' "upgrade|${upgrade}|ro;transport|${transport}|rw;upgrade-next|${hops}/upgrade-from-${to}|ro;transport-next|${hops}/transport-from-${to}|rw"
-  for var in KERNEL OVMF MEM; do
+  for var in KERNEL OVMF MEM ID_BLOCK ID_AUTH; do
     if [[ -n "${!var:-}" ]]; then
       printf 'export %s=%q\n' "$var" "${!var}"
     fi
