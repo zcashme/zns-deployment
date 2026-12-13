@@ -62,15 +62,7 @@ fi
 
 if [[ -z "${INITRD:-}" ]]; then
   "$HERE/fetch-release" "$version"
-  INITRD="$hops/images/${version}/release/zns-initrd.img"
-  # A release built from source carries the kernel and OVMF it was measured
-  # with; launch-guest.sh still checks both against this checkout's pins.
-  if [[ -z "${KERNEL:-}" && -s "$hops/images/${version}/release/vmlinuz" ]]; then
-    KERNEL="$hops/images/${version}/release/vmlinuz"
-  fi
-  if [[ -z "${OVMF:-}" && -s "$hops/images/${version}/release/OVMF.amdsev.fd" ]]; then
-    OVMF="$hops/images/${version}/release/OVMF.amdsev.fd"
-  fi
+  release_launch_files "$hops" "$version" || exit 1
 fi
 if [[ ! -s "$INITRD" || -L "$INITRD" ]]; then
   echo "missing $INITRD, or it is a symlink" >&2
@@ -120,26 +112,8 @@ if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
 fi
 
 runner="$hops/logs/${version}.launch"
-{
-  printf '%s\n' '#!/bin/bash'
-  printf 'export ZNS_STATE_IMG=%q\n' "$zns_img"
-  printf 'export ZEBRA_STATE_IMG=%q\n' "$zebra_img"
-  printf 'export INITRD=%q\n' "$INITRD"
-  printf 'export ZNS_QEMU_NAME=%q\n' "$name"
-  printf 'export ZNS_MINT_FWD=%q\n' "$mint_fwd"
-  printf 'export ZNS_ZEBRA_FWD=%q\n' "$zebra_fwd"
-  printf 'export ZNS_9P=%q\n' "upgrade|${hops}/upgrade-from-${version}|ro;transport|${hops}/transport-from-${version}|rw"
-  # sudo -n starts the session with a clean environment. These are the
-  # launch settings an operator may set; launch-guest.sh checks the measured
-  # ones (KERNEL, OVMF) against versions.toml.
-  for var in KERNEL OVMF MEM; do
-    if [[ -n "${!var:-}" ]]; then
-      printf 'export %s=%q\n' "$var" "${!var}"
-    fi
-  done
-  printf 'exec %q\n' "$HERE/launch-guest.sh"
-} >"$runner"
-chmod 755 "$runner"
+write_launch_runner "$runner" "$zns_img" "$zebra_img" "$name" "$mint_fwd" "$zebra_fwd" \
+  "upgrade|${hops}/upgrade-from-${version}|ro;transport|${hops}/transport-from-${version}|rw"
 
 # The session exists only while QEMU runs, so the log holds only the guest
 # console. A later launch of the same tag appends to it.

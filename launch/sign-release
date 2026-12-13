@@ -70,6 +70,10 @@ if [[ "$(stat -c %s "$answer/id-block.bin")" -ne 96 || "$(stat -c %s "$answer/id
   echo "the answer in $answer has the wrong size" >&2
   exit 1
 fi
+if [[ "$(id_block_measurement "$answer/id-block.bin")" != "$(tr -d '\n' <"$release_dir/snp-measurement.txt")" ]]; then
+  echo "the answer in $answer is not for $tag's measurement" >&2
+  exit 1
+fi
 mkdir -p "$out"
 cp "$answer/id-block.bin" "$out/id-block.bin.partial"
 cp "$answer/id-auth.bin" "$out/id-auth.bin.partial"

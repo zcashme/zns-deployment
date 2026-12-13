@@ -369,6 +369,63 @@ write_current() {
   mv "$hops/current.next" "$hops/current"
 }
 
+# The hex measurement in the first 48 bytes of an ID block.
+id_block_measurement() {
+  head -c 48 "$1" | od -An -tx1 -v | tr -d ' \n'
+}
+
+# What launch-guest.sh boots for a fetched release: its initrd, the kernel and
+# OVMF it was measured with when it ships them, and the ID block sign-release
+# kept for it. An ID block for another measurement is refused.
+release_launch_files() {
+  local hops="$1" tag="$2" dir="$1/images/$2"
+  INITRD="$dir/release/zns-initrd.img"
+  if [[ -z "${KERNEL:-}" && -s "$dir/release/vmlinuz" ]]; then
+    KERNEL="$dir/release/vmlinuz"
+  fi
+  if [[ -z "${OVMF:-}" && -s "$dir/release/OVMF.amdsev.fd" ]]; then
+    OVMF="$dir/release/OVMF.amdsev.fd"
+  fi
+  if [[ ! -e "$dir/id-block.bin" && ! -e "$dir/id-auth.bin" ]]; then
+    return 0
+  fi
+  if [[ ! -s "$dir/id-block.bin" || ! -s "$dir/id-auth.bin" ]]; then
+    echo "$dir has only one of id-block.bin and id-auth.bin; remove it and run sign-release $tag" >&2
+    return 1
+  fi
+  if [[ "$(id_block_measurement "$dir/id-block.bin")" != "$(tr -d '\n' <"$dir/release/snp-measurement.txt")" ]]; then
+    echo "$dir/id-block.bin is not for $tag's measurement; remove it and id-auth.bin, then run sign-release $tag" >&2
+    return 1
+  fi
+  ID_BLOCK="$dir/id-block.bin"
+  ID_AUTH="$dir/id-auth.bin"
+}
+
+# The script a tmux session runs to start one guest. sudo -n starts the
+# session with a clean environment, so the launch settings an operator may set
+# are written into it; launch-guest.sh checks the measured ones (KERNEL, OVMF)
+# against versions.toml.
+write_launch_runner() {
+  local runner="$1" zns_img="$2" zebra_img="$3" name="$4" mint_fwd="$5" zebra_fwd="$6" ninep="$7" var
+  {
+    printf '%s\n' '#!/bin/bash'
+    printf 'export ZNS_STATE_IMG=%q\n' "$zns_img"
+    printf 'export ZEBRA_STATE_IMG=%q\n' "$zebra_img"
+    printf 'export INITRD=%q\n' "$INITRD"
+    printf 'export ZNS_QEMU_NAME=%q\n' "$name"
+    printf 'export ZNS_MINT_FWD=%q\n' "$mint_fwd"
+    printf 'export ZNS_ZEBRA_FWD=%q\n' "$zebra_fwd"
+    printf 'export ZNS_9P=%q\n' "$ninep"
+    for var in KERNEL OVMF MEM ID_BLOCK ID_AUTH; do
+      if [[ -n "${!var:-}" ]]; then
+        printf 'export %s=%q\n' "$var" "${!var}"
+      fi
+    done
+    printf 'exec %q\n' "$HERE/launch-guest.sh"
+  } >"$runner"
+  chmod 755 "$runner"
+}
+
 # Root QEMU writes the handshake files as mode 0644. The directory is mode
 # 700 and owned by the operator, so only that account and root can enter it.
 # A backup standby logs in as that account over SSH (README, Backup). The
