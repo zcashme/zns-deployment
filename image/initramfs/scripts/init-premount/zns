@@ -176,11 +176,6 @@ alive() {
 }
 
 start_supervisor() {
-  # /run/backup-stopping is set once a same-release backup has the capsule.
-  # The supervisor stays down until this guest powers off.
-  if [ -f /run/backup-stopping ]; then
-    return
-  fi
   if alive "$SUP_PID"; then
     return
   fi
@@ -191,10 +186,6 @@ start_supervisor() {
   /usr/local/bin/zns-supervise >>"$STATE_DIR/log/supervisor.log" 2>&1 &
   SUP_PID=$!
   printf '%s\n' "$SUP_PID" >/run/supervisor.pid || true
-  if [ -f /run/backup-stopping ]; then
-    kill -9 "$SUP_PID" 2>/dev/null || true
-    SUP_PID=""
-  fi
 }
 
 watch_supervisor() {
@@ -271,7 +262,7 @@ upgrade_ready() {
 }
 
 # The source done line is the sequence, both measurements, and the artifact
-# hash. A same-release backup is another line for the same initrd.
+# hash.
 document_line() {
   dir="$1"
   seq=$(grep '^sequence = ' "$dir/upgrade.toml" 2>/dev/null || true)
@@ -284,7 +275,7 @@ document_line() {
   printf '%s|%s|%s|%s\n' "$seq" "$from" "$to" "$art"
 }
 
-# zns-migrate and the same-release decision both read this copy.
+# zns-migrate and document_line read this copy.
 # The 9p directory stays writable by the host.
 stage_document() {
   src="$1"
@@ -293,54 +284,6 @@ stage_document() {
   cp "$src/upgrade.toml" /run/zns-upgrade/upgrade.toml || return 1
   cp "$src/upgrade.bundle.jsonl" /run/zns-upgrade/upgrade.bundle.jsonl || return 1
   cp "$src/upgrade.bin" /run/zns-upgrade/upgrade.bin || return 1
-}
-
-same_release() {
-  toml="$1"
-  from_line=$(grep '^from_measurement = "' "$toml" 2>/dev/null || true)
-  to_line=$(grep '^to_measurement = "' "$toml" 2>/dev/null || true)
-  from=${from_line#*\"}
-  from=${from%\"}
-  to=${to_line#*\"}
-  to=${to%\"}
-  [ -n "$from" ] && [ "$from" = "$to" ]
-}
-
-# The supervisor is stopped before the hold file is removed. The disk that
-# remains has no hold file. A later boot of this release opens the capsule.
-# /run/backup-stopping is set first, and the supervisor treats that file as
-# a hold, so mint stays down across the removal.
-stop_pids() {
-  pids="$(pidof "$1" 2>/dev/null || true)"
-  if [ -n "$pids" ]; then
-    kill -9 $pids 2>/dev/null || true
-  fi
-}
-
-finish_backup() {
-  printf 'stopping\n' >/run/backup-stopping || return 1
-  stop_pids zns-supervise
-  stop_pids zns-supervise
-  stop_pids zns-mint
-  rm -f "$STATE_DIR/migrate-source.hold" || return 1
-  sync || true
-  stop_pids zns-supervise
-  stop_pids zns-mint
-  stop_guest
-}
-
-# Power off only after the hold file is gone. Stopping earlier leaves the
-# hold on the disk, and the next boot of this release would stay dark.
-await_backup_poweroff() {
-  ticks=0
-  while [ ! -f /run/backup-stopping ] || [ -f "$STATE_DIR/migrate-source.hold" ]; do
-    ticks=$((ticks + 1))
-    if [ $((ticks % 30)) -eq 0 ]; then
-      log "backup capsule is sealed; waiting to power off"
-    fi
-    sleep 1 || true
-  done
-  stop_guest
 }
 
 ceremony_complete() {
@@ -414,22 +357,14 @@ watch_target() {
     return
   fi
   mkdir -p "$STATE_DIR/keys" || return
-  # A same-release target is a backup. The hold is in place before the
-  # capsule is installed. /run/backup-target tells the parent init this boot
-  # must power off after the capsule lands.
-  if same_release /run/zns-upgrade/upgrade.toml; then
-    printf 'backup\n' >/run/backup-target || return
-    printf 'hold\n' >"$STATE_DIR/migrate-source.hold" || return
-  else
-    # The source mint serves until the receipt, so this guest takes the seed
-    # only once its own Zebra is ready. The hold is on the state disk before
-    # the capsule lands, so a restart cannot start this mint early.
-    if ! http_ok http://127.0.0.1:8080/ready; then
-      return
-    fi
-    rm -f /migration/source.paused
-    printf 'hold\n' >"$STATE_DIR/migrate-target.hold" || return
+  # The source mint serves until the receipt, so this guest takes the seed
+  # only once its own Zebra is ready. The hold is on the state disk before
+  # the capsule lands, so a restart cannot start this mint early.
+  if ! http_ok http://127.0.0.1:8080/ready; then
+    return
   fi
+  rm -f /migration/source.paused
+  printf 'hold\n' >"$STATE_DIR/migrate-target.hold" || return
   log "running zns-migrate target"
   /usr/local/bin/zns-migrate target \
     --upgrade-document /run/zns-upgrade/upgrade.bin \
@@ -440,16 +375,6 @@ watch_target() {
   status=$?
   if [ "$status" -eq 0 ]; then
     log "migration target finished"
-  fi
-  # A same-release target is a backup. Once the capsule is on this disk the
-  # guest stops. A later boot of this release opens that capsule.
-  if same_release /run/zns-upgrade/upgrade.toml \
-    && [ -f "$STATE_DIR/keys/zns_seed.capsule" ]; then
-    if [ "$status" -ne 0 ]; then
-      log "migration target failed ($status); the capsule is sealed, stopping"
-    fi
-    finish_backup
-    return
   fi
   if [ "$status" -eq 0 ]; then
     return
@@ -487,9 +412,7 @@ watch_source() {
   identity="$(document_line /run/zns-upgrade)"
   [ -n "$identity" ] || return
   if already_done "$identity"; then
-    if ! same_release /run/zns-upgrade/upgrade.toml; then
-      stop_mint_for_good "$strn" || return
-    fi
+    stop_mint_for_good "$strn" || return
     return
   fi
   if channel_has "$strn" source.ready offer.bin attestation.bin encrypted_seed.bin \
@@ -512,10 +435,6 @@ watch_source() {
   if [ "$status" -eq 0 ]; then
     printf '%s\n' "$identity" >"$STATE_DIR/migrate-source.done.new" || return
     mv "$STATE_DIR/migrate-source.done.new" "$STATE_DIR/migrate-source.done" || return
-    if same_release /run/zns-upgrade/upgrade.toml; then
-      log "same-release backup accepted; this mint keeps serving"
-      return
-    fi
     stop_mint_for_good "$strn" || return
     return
   fi
@@ -564,12 +483,6 @@ migrate_watch() {
   target_wait=0
   told_ceremony=0
   while true; do
-    # Once a backup capsule is sealed, this boot only powers off. The source
-    # watch reads /upgrade-next, and that directory must not start a handoff.
-    if [ -f /run/backup-stopping ]; then
-      sleep 5 || true
-      continue
-    fi
     if grep -q ' /upgrade-next ' /proc/mounts && [ ! -f "$STATE_DIR/keys/zns_seed.capsule" ]; then
       watch_target || true
     else
@@ -762,9 +675,6 @@ while ! wget -O /dev/null http://127.0.0.1:8080/ready 2>/tmp/zebra-ready.err; do
     log "supervisor.log: ${sup_line:-empty}"
     last_err="$err"
   fi
-  if [ -f /run/backup-stopping ] && [ ! -f "$STATE_DIR/migrate-source.hold" ]; then
-    stop_guest
-  fi
   watch_supervisor
   sleep 5 || fatal "sleep failed"
 done
@@ -832,25 +742,9 @@ done
 log "ceremony complete"
 fi
 
-# A same-release backup has the capsule and then powers off.
-if [ -f /run/backup-target ]; then
-  await_backup_poweroff
-  while true; do
-    sleep 30 || true
-  done
-fi
-
 log "supervisor pid $SUP_PID"
 log "guest logs are in $STATE_DIR/log"
 while true; do
-  if [ -f /run/backup-stopping ]; then
-    while [ -f "$STATE_DIR/migrate-source.hold" ]; do
-      sleep 1 || true
-    done
-    stop_guest
-    sleep 5 || true
-    continue
-  fi
   wait "$SUP_PID" || true
   log "supervisor exited, restarting"
   SUP_PID=""

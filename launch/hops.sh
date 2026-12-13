@@ -103,11 +103,11 @@ hops_root() {
   printf '%s\n' "$base/$net"
 }
 
-# tmux session for this network: zns-mainnet-source, zns-testnet-backup.
+# tmux session for this network: zns-mainnet-source, zns-testnet-target.
 guest_session() {
   local role="$1" net
   case "$role" in
-    source|target|previous|backup) ;;
+    source|target|previous) ;;
     *)
       echo "unknown guest session ${role}" >&2
       return 1
@@ -117,7 +117,7 @@ guest_session() {
   printf 'zns-%s-%s\n' "$net" "$role"
 }
 
-# QEMU -name for this network. The tag is the release, or backup.
+# QEMU -name for this network. The tag is the release.
 guest_qemu_name() {
   local net
   net="$(require_network)" || return 1
@@ -125,11 +125,10 @@ guest_qemu_name() {
 }
 
 # Host forwards. The guest listens on 9465 (mint) and 9998 (zebra).
-# Mainnet's service pairs are 9465/9999 and 19465/19999. Its backup pair
-# is 29465/29999. Testnet's service pairs are 10465/10999 and 20465/20999.
-# Its backup pair is 30465/30999. A guest keeps the forwards it was started
-# with when its tmux session is renamed. The next service guest on that
-# network takes the other service pair. Backup stays on the backup pair.
+# Mainnet's service pairs are 9465/9999 and 19465/19999. Testnet's are
+# 10465/10999 and 20465/20999. A guest keeps the forwards it was started
+# with when its tmux session is renamed. The next guest on that network
+# takes the other pair.
 # ZNS_MINT_FWD and ZNS_ZEBRA_FWD together replace the choice.
 
 # True when $2 appears as its own word in $1.
@@ -175,27 +174,25 @@ qemu_forwarded_ports() {
   printf '%s\n' "${ports# }"
 }
 
-# The service or backup pair for this launch.
-# $1 is genesis, target, or backup.
+# The service pair for this launch.
+# $1 is genesis or target.
 # $2 and $3 are the live guest's mint and zebra host ports, or empty.
 # $4 is the space-separated list of host ports already forwarded.
 # The chosen pair is printed on stdout, and the reason on the next line.
 # The same sentence also goes to stderr.
 choose_ports() {
   local role="$1" held_m="${2:-}" held_z="${3:-}" busy="${4:-}" net
-  local low_m low_z high_m high_z bak_m bak_z
+  local low_m low_z high_m high_z
   local want_m want_z alt_m="" alt_z="" why
   net="$(require_network)" || return 1
   case "$net" in
     mainnet)
       low_m=9465; low_z=9999
       high_m=19465; high_z=19999
-      bak_m=29465; bak_z=29999
       ;;
     testnet)
       low_m=10465; low_z=10999
       high_m=20465; high_z=20999
-      bak_m=30465; bak_z=30999
       ;;
     *)
       echo "no host ports for ${net}" >&2
@@ -215,11 +212,7 @@ choose_ports() {
     printf '%s %s\n%s\n' "$ZNS_MINT_FWD" "$ZNS_ZEBRA_FWD" "${net}, from the environment"
     return 0
   fi
-  if [[ "$role" == "backup" ]]; then
-    want_m=$bak_m
-    want_z=$bak_z
-    why="${net} backup pair"
-  elif [[ "$role" == "genesis" ]]; then
+  if [[ "$role" == "genesis" ]]; then
     want_m=$low_m
     want_z=$low_z
     alt_m=$high_m
@@ -264,11 +257,11 @@ choose_ports() {
 }
 
 # Host ports for this launch. genesis and target alternate this network's
-# two service pairs. backup uses the backup pair.
+# two service pairs.
 network_ports() {
   local role="$1" busy held_m="" held_z="" hops from name line
   case "$role" in
-    genesis|target|backup) ;;
+    genesis|target) ;;
     *)
       echo "no host ports for role ${role}" >&2
       return 1
@@ -392,8 +385,7 @@ disk_id_block() {
 
 # Root QEMU writes the handshake files as mode 0644. The directory is mode
 # 700 and owned by the operator, so only that account and root can enter it.
-# A backup standby logs in as that account over SSH (README, Backup). The
-# upgrade directory stays root-owned.
+# The upgrade directory stays root-owned.
 open_transport_dir() {
   local dir="$1" owner="${2:-}" group
   mkdir -p "$dir"

@@ -7,19 +7,16 @@
 # zns-<network>-*. Writes them without the prefix under
 # $ZNS_HOPS/<network>/images/<tag>/release/: zns-initrd.img, snp-measurement.txt,
 # release-manifest.json, and, when the release has them for this network,
-# vmlinuz and OVMF.amdsev.fd, the upgrade document and the same-release
-# backup document. Each document
-# is upgrade.toml or backup.toml, the .bin beside it, and the attestation
-# bundle.
+# vmlinuz and OVMF.amdsev.fd and the upgrade document: upgrade.toml,
+# upgrade.bin and its attestation bundle.
 # Does not boot a guest and does not publish those files into a live
 # upgrade directory.
 #
 # Each file must be attested by this repo's release workflow on that tag.
 # The manifest must name this network, the measurement, and the hashes of the
-# initrd and, when present, the kernel and OVMF. Each document's toml must
+# initrd and, when present, the kernel and OVMF. The document's toml must
 # match its .bin, and its artifact_hash and to_measurement must be this initrd
-# and measurement. A backup
-# document's two measurements are equal.
+# and measurement.
 # Files already on disk are reused only when each one has the SHA-256 the
 # release publishes now, and they are verified again the same way.
 set -euo pipefail
@@ -73,10 +70,6 @@ upgrade=(
   "${prefix}upgrade.bin upgrade.bin"
   "${prefix}upgrade.toml upgrade.toml"
 )
-backup=(
-  "${prefix}backup.bin backup.bin"
-  "${prefix}backup.toml backup.toml"
-)
 
 attest() {
   local path="$1" out="$2" identity
@@ -91,7 +84,7 @@ attest() {
 verify_release() {
   # The cache check calls this inside an if, where set -e does not apply, so
   # every step returns on failure itself.
-  local dir="$1" with_upgrade="$2" with_backup="$3" with_kernel="$4" path verified
+  local dir="$1" with_upgrade="$2" with_kernel="$3" path verified
   for path in "$dir/zns-initrd.img" "$dir/snp-measurement.txt" "$dir/release-manifest.json"; do
     if [[ -L "$path" || ! -f "$path" ]]; then
       echo "missing release file $path" >&2
@@ -108,14 +101,6 @@ verify_release() {
   fi
   if [[ "$with_upgrade" -eq 1 ]]; then
     for path in "$dir/upgrade.bin" "$dir/upgrade.toml"; do
-      if [[ -L "$path" || ! -f "$path" ]]; then
-        echo "missing release file $path" >&2
-        return 1
-      fi
-    done
-  fi
-  if [[ "$with_backup" -eq 1 ]]; then
-    for path in "$dir/backup.bin" "$dir/backup.toml"; do
       if [[ -L "$path" || ! -f "$path" ]]; then
         echo "missing release file $path" >&2
         return 1
@@ -142,14 +127,10 @@ verify_release() {
     rm -rf "$verified"
     return 1
   fi
-  if [[ "$with_backup" -eq 1 ]] && ! attest "$dir/backup.bin" "$verified/backup.json"; then
-    rm -rf "$verified"
-    return 1
-  fi
-  if ! python3 - "$dir" "$tag" "$network" "$with_upgrade" "$verified/upgrade.json" "$dir/upgrade.bundle.jsonl" "$with_backup" "$verified/backup.json" "$with_kernel" <<'PY'
+  if ! python3 - "$dir" "$tag" "$network" "$with_upgrade" "$verified/upgrade.json" "$dir/upgrade.bundle.jsonl" "$with_kernel" <<'PY'
 import hashlib, json, pathlib, struct, sys, tomllib
 
-directory, tag, network, with_upgrade, verified_path, bundle_path, with_backup, backup_verified, with_kernel = sys.argv[1:]
+directory, tag, network, with_upgrade, verified_path, bundle_path, with_kernel = sys.argv[1:]
 root = pathlib.Path(directory)
 initrd = (root / "zns-initrd.img").read_bytes()
 initrd_sha = hashlib.sha256(initrd).digest()
@@ -171,7 +152,7 @@ if with_kernel == "1":
     require_listed("vmlinuz", f"zns-{network}-vmlinuz")
     require_listed("OVMF.amdsev.fd", f"zns-{network}-OVMF.amdsev.fd")
 
-def check_document(bin_name, toml_name, verified_file, bundle_out, same_release):
+def check_document(bin_name, toml_name, verified_file, bundle_out):
     blob = (root / bin_name).read_bytes()
     file = tomllib.loads((root / toml_name).read_text())
     keys = {
@@ -214,8 +195,6 @@ def check_document(bin_name, toml_name, verified_file, bundle_out, same_release)
         raise SystemExit(f"{bin_name} release is {release}, expected {tag}")
     from_measurement = hex_field("from_measurement", 48)
     to_measurement = hex_field("to_measurement", 48)
-    if same_release and from_measurement != to_measurement:
-        raise SystemExit("backup document from_measurement and to_measurement differ")
     body = bytearray()
     body += struct.pack("<I", 1)
     body += struct.pack("<Q", file["sequence"])
@@ -243,9 +222,7 @@ def check_document(bin_name, toml_name, verified_file, bundle_out, same_release)
     pathlib.Path(bundle_out).write_text(json.dumps(bundle, separators=(",", ":")) + "\n")
 
 if with_upgrade == "1":
-    check_document("upgrade.bin", "upgrade.toml", verified_path, bundle_path, False)
-if with_backup == "1":
-    check_document("backup.bin", "backup.toml", backup_verified, root / "backup.bundle.jsonl", True)
+    check_document("upgrade.bin", "upgrade.toml", verified_path, bundle_path)
 PY
   then
     rm -rf "$verified"
@@ -290,16 +267,6 @@ if has_asset "${upgrade[0]%% *}" || has_asset "${upgrade[1]%% *}"; then
   done
   with_upgrade=1
 fi
-with_backup=0
-if has_asset "${backup[0]%% *}" || has_asset "${backup[1]%% *}"; then
-  for entry in "${backup[@]}"; do
-    if ! has_asset "${entry%% *}"; then
-      echo "release $tag has no ${entry%% *}" >&2
-      exit 1
-    fi
-  done
-  with_backup=1
-fi
 
 files=("${required[@]}")
 if [[ "$with_kernel" -eq 1 ]]; then
@@ -307,9 +274,6 @@ if [[ "$with_kernel" -eq 1 ]]; then
 fi
 if [[ "$with_upgrade" -eq 1 ]]; then
   files+=("${upgrade[@]}")
-fi
-if [[ "$with_backup" -eq 1 ]]; then
-  files+=("${backup[@]}")
 fi
 
 # The workflow can run again on a tag and replace or add files, so a file on
@@ -329,12 +293,9 @@ cache_matches() {
   if [[ "$with_upgrade" -eq 0 && -e "$release_dir/upgrade.bin" ]]; then
     return 1
   fi
-  if [[ "$with_backup" -eq 0 && -e "$release_dir/backup.bin" ]]; then
-    return 1
-  fi
 }
 
-if cache_matches && verify_release "$release_dir" "$with_upgrade" "$with_backup" "$with_kernel"; then
+if cache_matches && verify_release "$release_dir" "$with_upgrade" "$with_kernel"; then
   echo "${network} release files already in $release_dir"
   exit 0
 fi
@@ -352,7 +313,7 @@ operator_gh release download "$tag" -R "$ZNS_REPO" "${patterns[@]}" -D "$tmp"
 for entry in "${files[@]}"; do
   mv "$tmp/${entry%% *}" "$tmp/${entry#* }"
 done
-if ! verify_release "$tmp" "$with_upgrade" "$with_backup" "$with_kernel"; then
+if ! verify_release "$tmp" "$with_upgrade" "$with_kernel"; then
   echo "release $tag did not verify for $network" >&2
   exit 1
 fi
@@ -363,7 +324,6 @@ install_file() {
 }
 rm -f "$release_dir/vmlinuz" "$release_dir/OVMF.amdsev.fd"
 rm -f "$release_dir/upgrade.bin" "$release_dir/upgrade.toml" "$release_dir/upgrade.bundle.jsonl"
-rm -f "$release_dir/backup.bin" "$release_dir/backup.toml" "$release_dir/backup.bundle.jsonl"
 install_file zns-initrd.img
 install_file snp-measurement.txt
 install_file release-manifest.json
@@ -376,18 +336,10 @@ if [[ "$with_upgrade" -eq 1 ]]; then
   install_file upgrade.bundle.jsonl
   install_file upgrade.bin
 fi
-if [[ "$with_backup" -eq 1 ]]; then
-  install_file backup.toml
-  install_file backup.bundle.jsonl
-  install_file backup.bin
-fi
 trap - EXIT
 rm -rf "$tmp"
 note="fetched $tag for $network into $release_dir"
 if [[ "$with_upgrade" -eq 1 ]]; then
   note="$note with its upgrade document"
-fi
-if [[ "$with_backup" -eq 1 ]]; then
-  note="$note with its backup document"
 fi
 echo "$note"
