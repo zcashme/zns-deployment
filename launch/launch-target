@@ -63,6 +63,11 @@ fi
 if [[ -z "${OVMF:-}" && -s "$hops/images/${to}/release/OVMF.amdsev.fd" ]]; then
   OVMF="$hops/images/${to}/release/OVMF.amdsev.fd"
 fi
+# sign-release keeps the ID block the live guest signed for this release.
+if [[ -s "$hops/images/${to}/id-block.bin" && -s "$hops/images/${to}/id-auth.bin" ]]; then
+  ID_BLOCK="$hops/images/${to}/id-block.bin"
+  ID_AUTH="$hops/images/${to}/id-auth.bin"
+fi
 if [[ ! -s "$initrd" || -L "$initrd" ]]; then
   echo "missing $initrd" >&2
   exit 1
@@ -170,7 +175,7 @@ runner="$hops/logs/${to}.launch"
   printf 'export ZNS_MINT_FWD=%q\n' "$mint_fwd"
   printf 'export ZNS_ZEBRA_FWD=%q\n' "$zebra_fwd"
   printf 'export ZNS_9P=%q\n' "upgrade|${upgrade}|ro;transport|${transport}|rw;upgrade-next|${hops}/upgrade-from-${to}|ro;transport-next|${hops}/transport-from-${to}|rw"
-  for var in KERNEL OVMF MEM; do
+  for var in KERNEL OVMF MEM ID_BLOCK ID_AUTH; do
     if [[ -n "${!var:-}" ]]; then
       printf 'export %s=%q\n' "$var" "${!var}"
     fi

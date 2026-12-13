@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Have the live guest sign the ID block of a release.
+#
+#   sudo ZNS_NETWORK=testnet ./launch/sign-release v0.1.x
+#
+# Fetches and verifies the release, then gives the live guest its upgrade
+# document in upgrade-from-<live>/sign/. The guest checks the document as it
+# would for a migration and answers in transport-from-<live>/sign/.
+# id-block.bin and id-auth.bin are kept in images/<tag>/, and launch-target
+# passes them to QEMU. A tag whose ZNS disk already exists gets no ID block:
+# that disk's guest was launched without one.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=hops.sh
+source "$HERE/hops.sh"
+
+if [[ "$#" -ne 1 ]]; then
+  echo "usage: sign-release <v*-tag>" >&2
+  exit 1
+fi
+
+tag="$1"
+require_tag "$tag"
+require_root
+
+hops="$(hops_root)" || exit 1
+live="$(read_current "$hops")"
+request="$hops/upgrade-from-${live}/sign"
+answer="$hops/transport-from-${live}/sign"
+release_dir="$hops/images/${tag}/release"
+out="$hops/images/${tag}"
+
+if [[ ! -d "$hops/upgrade-from-${live}" || ! -d "$hops/transport-from-${live}" ]]; then
+  echo "missing the live guest's upgrade or transport directory" >&2
+  exit 1
+fi
+if [[ -e "$out/zns-state.img" ]]; then
+  echo "$out/zns-state.img exists; its guest was launched without an ID block" >&2
+  exit 1
+fi
+if [[ -e "$answer" ]]; then
+  echo "$answer already exists; remove it and $request before asking again" >&2
+  exit 1
+fi
+
+"$HERE/fetch-release" "$tag"
+if [[ ! -s "$release_dir/upgrade.bin" ]]; then
+  echo "release $tag has no upgrade document for $(hops_network "$hops"); run the release workflow on $tag with the live guest's values first" >&2
+  exit 1
+fi
+
+rm -rf "$request" "$request.partial"
+mkdir "$request.partial"
+cp "$release_dir/upgrade.bundle.jsonl" "$request.partial/upgrade.bundle.jsonl"
+cp "$release_dir/upgrade.bin" "$request.partial/upgrade.bin"
+mv "$request.partial" "$request"
+echo "asked $live to sign the ID block of $tag"
+
+ticks=0
+until [[ -f "$answer/failed" || ( -s "$answer/id-block.bin" && -s "$answer/id-auth.bin" ) ]]; do
+  ticks=$((ticks + 1))
+  if ((ticks > 120)); then
+    rm -rf "$request"
+    echo "no answer from $live after 10 minutes" >&2
+    exit 1
+  fi
+  sleep 5
+done
+
+rm -rf "$request"
+if [[ -f "$answer/failed" ]]; then
+  echo "$live refused to sign $tag (exit $(head -n 1 "$answer/failed")); its log is /state/log/migrate.log" >&2
+  rm -rf "$answer"
+  exit 1
+fi
+if [[ "$(stat -c %s "$answer/id-block.bin")" -ne 96 || "$(stat -c %s "$answer/id-auth.bin")" -ne 4096 ]]; then
+  echo "the answer in $answer has the wrong size" >&2
+  exit 1
+fi
+if [[ "$(head -c 48 "$answer/id-block.bin" | od -An -tx1 -v | tr -d ' \n')" != "$(tr -d '\n' <"$release_dir/snp-measurement.txt")" ]]; then
+  echo "the answer in $answer is not for $tag's measurement" >&2
+  exit 1
+fi
+mkdir -p "$out"
+cp "$answer/id-block.bin" "$out/id-block.bin.partial"
+cp "$answer/id-auth.bin" "$out/id-auth.bin.partial"
+mv "$out/id-block.bin.partial" "$out/id-block.bin"
+mv "$out/id-auth.bin.partial" "$out/id-auth.bin"
+rm -rf "$answer"
+echo "$tag's ID block is in $out; launch-target $tag passes it to QEMU"

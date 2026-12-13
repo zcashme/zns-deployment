@@ -43,6 +43,7 @@ The output must equal the release's `zns-mainnet-snp-measurement.txt`. The measu
 | `launch/fetch-zebra-snapshot` | Download a Zebra snapshot this build can open |
 | `launch/install-zebra-snapshot` | Put that snapshot on a new target Zebra disk |
 | `launch/launch-target` | Boot the target guest against the live hop |
+| `launch/sign-release` | Have the live guest sign a release's ID block, for `launch-target` to launch it with |
 | `launch/migrate` | Fetch the release, boot the target, publish the upgrade, record the tag after `receipt.bin` |
 | `launch/prepare-host` | Install QEMU, sshfs, tmux and gh |
 | `.github/workflows/release.yml` | Build, measure, and attest each network; publish one release |
@@ -89,6 +90,8 @@ To move that guest to another release, open a second terminal and run the comman
 ```bash
 sudo ZNS_NETWORK=testnet ./launch/migrate v0.1.x
 ```
+
+To launch that release under the seed's ID key, run `sudo ZNS_NETWORK=testnet ./launch/sign-release v0.1.x` first: the live guest signs its ID block from the same upgrade document, and `launch-target` passes it to QEMU. A tag whose ZNS disk already exists gets none.
 
 Replace `v0.1.x` with the release you are moving to. An older tag is a rollback, and the command allows it. Run the command as shown. The disk variables from the first command belong only there; if they are still set, `migrate` exits before it starts. The new ZNS disk is an empty file under `/home/ubuntu/zns-hops/<network>/images/<new-tag>/`. The new Zebra disk is filled from the newest chain snapshot on [snapshots.zfnd.org](https://snapshots.zfnd.org/) that this Zebra can open, when that file does not already exist. If none can, the command stops before creating the disk. The live guest's disks are not copied. A file already in that directory is left unchanged. The download stays in `/home/ubuntu/zns-hops/<network>/snapshots/`. After the new guest's Zebra is syncing, that download can be deleted. The Zebra disk image stays.
 

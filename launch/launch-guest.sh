@@ -123,6 +123,15 @@ fi
 # 127.0.0.1:${ZEBRA_FWD}/metrics. These forwards are not part of the measurement.
 # fmode is masked by this process's umask. 022 leaves 0644 on the host, which
 # the account that owns the transport directory can read.
+id_args=""
+if [[ -n "${ID_BLOCK:-}" || -n "${ID_AUTH:-}" ]]; then
+  if [[ ! -s "${ID_BLOCK:-}" || ! -s "${ID_AUTH:-}" ]]; then
+    echo "ID_BLOCK and ID_AUTH must both name files" >&2
+    exit 1
+  fi
+  id_args=",id-block=$(base64 -w0 <"$ID_BLOCK"),id-auth=$(base64 -w0 <"$ID_AUTH"),author-key-enabled=off"
+fi
+
 umask 022
 exec qemu-system-x86_64 \
   -enable-kvm \
@@ -130,7 +139,7 @@ exec qemu-system-x86_64 \
   -cpu "$CPU" \
   -smp "$VCPUS" \
   -m "$MEM" \
-  -object "sev-snp-guest,id=sev0,cbitpos=${CBITPOS},reduced-phys-bits=${REDUCED_PHYS_BITS},policy=${GUEST_POLICY},kernel-hashes=${KERNEL_HASHES}" \
+  -object "sev-snp-guest,id=sev0,cbitpos=${CBITPOS},reduced-phys-bits=${REDUCED_PHYS_BITS},policy=${GUEST_POLICY},kernel-hashes=${KERNEL_HASHES}${id_args}" \
   -bios "$OVMF" \
   -kernel "$KERNEL" \
   -initrd "$INITRD" \
