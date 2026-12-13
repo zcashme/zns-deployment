@@ -35,6 +35,10 @@ if [[ ! -d "$hops/upgrade-from-${live}" || ! -d "$hops/transport-from-${live}" ]
   echo "missing the live guest's upgrade or transport directory" >&2
   exit 1
 fi
+if [[ -e "$hops/upgrade-from-${live}/upgrade.bin" ]]; then
+  echo "an upgrade document is waiting in $hops/upgrade-from-${live}; finish or clear that migration first" >&2
+  exit 1
+fi
 if [[ -e "$out/zns-state.img" ]]; then
   echo "$out/zns-state.img exists; its guest was launched without an ID block" >&2
   exit 1

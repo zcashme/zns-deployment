@@ -63,11 +63,6 @@ fi
 if [[ -z "${OVMF:-}" && -s "$hops/images/${to}/release/OVMF.amdsev.fd" ]]; then
   OVMF="$hops/images/${to}/release/OVMF.amdsev.fd"
 fi
-# sign-release keeps the ID block the live guest signed for this release.
-if [[ -s "$hops/images/${to}/id-block.bin" && -s "$hops/images/${to}/id-auth.bin" ]]; then
-  ID_BLOCK="$hops/images/${to}/id-block.bin"
-  ID_AUTH="$hops/images/${to}/id-auth.bin"
-fi
 if [[ ! -s "$initrd" || -L "$initrd" ]]; then
   echo "missing $initrd" >&2
   exit 1
@@ -84,6 +79,7 @@ mkdir -p "$hops/images/${to}"
 
 zns_img="$hops/images/${to}/zns-state.img"
 zebra_img="$hops/images/${to}/zebra-state.img"
+disk_id_block "$zns_img" || exit 1
 
 # A rollback can name a tag whose guest still runs, for example as
 # zns-<network>-previous, or whose disks a genesis guest uses. Two guests

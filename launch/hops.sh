@@ -369,6 +369,27 @@ write_current() {
   mv "$hops/current.next" "$hops/current"
 }
 
+# The ID block a ZNS disk was born with. sign-release keeps one only in the
+# folder of a disk that does not exist yet, so a block beside a disk means
+# that disk's guest was first launched with it and needs it on every launch.
+disk_id_block() {
+  local dir
+  dir="$(dirname "$1")"
+  if [[ ! -e "$dir/id-block.bin" && ! -e "$dir/id-auth.bin" ]]; then
+    return 0
+  fi
+  if [[ ! -s "$dir/id-block.bin" || ! -s "$dir/id-auth.bin" ]]; then
+    echo "$dir has only one of id-block.bin and id-auth.bin" >&2
+    return 1
+  fi
+  if [[ "$(head -c 48 "$dir/id-block.bin" | od -An -tx1 -v | tr -d ' \n')" != "$(tr -d '\n' 2>/dev/null <"$dir/release/snp-measurement.txt")" ]]; then
+    echo "$dir/id-block.bin is not for the measurement in $dir/release/snp-measurement.txt" >&2
+    return 1
+  fi
+  ID_BLOCK="$dir/id-block.bin"
+  ID_AUTH="$dir/id-auth.bin"
+}
+
 # Root QEMU writes the handshake files as mode 0644. The directory is mode
 # 700 and owned by the operator, so only that account and root can enter it.
 # A backup standby logs in as that account over SSH (README, Backup). The
