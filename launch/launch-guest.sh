@@ -83,8 +83,7 @@ QEMU_NAME="${ZNS_QEMU_NAME:-zns-guest}"
 # filesystem that stores user xattrs uses host mode 0644. The transport
 # directory is mode 700 and owned by the operator, so that account can read
 # what root QEMU creates and other accounts cannot enter. An export without
-# user xattrs, such as the SSH mount, keeps security_model=none: those files
-# are created as the SSH user, and root can read them. A read-only export
+# user xattrs keeps security_model=none. A read-only export
 # keeps the files publish wrote.
 ninep_args=()
 if [[ -n "${ZNS_9P:-}" ]]; then

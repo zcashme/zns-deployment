@@ -3,8 +3,7 @@
 #
 #   sudo ./launch/prepare-host
 #
-# Installs QEMU, sshfs, tmux, gh, and the disk and snapshot tools. Writes
-# user_allow_other so a standby guest can use the SSH mounts. Gives the
+# Installs QEMU, tmux, gh, and the disk and snapshot tools. Gives the
 # operator passwordless sudo, which the tmux session needs to start QEMU.
 #
 # The initrd, kernel and OVMF come from each release, through fetch-release.
@@ -39,22 +38,16 @@ apt-get update
 apt-get install -y --no-install-recommends \
   cpio \
   e2fsprogs \
-  fuse3 \
   gh \
   git \
   python3 \
   qemu-system-x86 \
-  sshfs \
   tmux \
   zstd
 
 if ! gh attestation verify --help >/dev/null 2>&1; then
   echo "gh cannot verify attestations" >&2
   exit 1
-fi
-
-if [[ ! -f /etc/fuse.conf ]] || ! grep -qE '^[[:space:]]*user_allow_other' /etc/fuse.conf; then
-  printf '\nuser_allow_other\n' >> /etc/fuse.conf
 fi
 
 

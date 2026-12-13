@@ -39,10 +39,7 @@ check testnet target "19465" "19999" "19465 19999" "10465 10999" "a foreign pair
 check mainnet target "19465" "19999" "19465 19999" "9465 9999" "mainnet moves back to the low pair"
 check mainnet target "9465" "9999" "9465 9999" "19465 19999" "mainnet moves to the high pair"
 check mainnet genesis "" "" "9465 9999" "19465 19999" "genesis uses the high pair when the low pair is taken"
-check testnet backup "" "" "" "30465 30999" "testnet backup keeps its pair"
-check mainnet backup "" "" "" "29465 29999" "mainnet backup keeps its pair"
 check_fail testnet target "10465" "10999" "10465 10999 20465 20999" "both testnet pairs taken"
-check_fail mainnet backup "" "" "29465 29999" "mainnet backup pair taken"
 
 ZNS_NETWORK=testnet
 ZNS_MINT_FWD=21065

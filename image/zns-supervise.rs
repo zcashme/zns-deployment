@@ -4,13 +4,10 @@
 //! has passed /metrics, restart that process once three checks fail. Leave
 //! Zebra alone during its first sync. Start mint only while Zebra's /ready
 //! check is succeeding and the ceremony is complete. A migrate-source.hold
-//! file keeps mint stopped. A move to another release writes it after the
-//! receipt, and this mint stays stopped for good. A same-release backup
-//! target writes it before its capsule lands. A migrate-target.hold file
+//! file keeps mint stopped. The source of a move writes it after the
+//! receipt, and this mint stays stopped for good. A migrate-target.hold file
 //! keeps a target's mint stopped from before its capsule lands until the
 //! source reports that its mint has stopped.
-//! /run/backup-stopping keeps mint stopped as well. The backup guest writes that file before removing the hold and
-//! powering off. The file is on tmpfs, so the next boot does not have it.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -44,7 +41,6 @@ const MINT: &str = "/usr/local/bin/zns-mint";
 const FORWARD: &str = "/usr/local/bin/zns-forward";
 const MIGRATE_HOLD: &str = "/state/migrate-source.hold";
 const TARGET_HOLD: &str = "/state/migrate-target.hold";
-const BACKUP_STOPPING: &str = "/run/backup-stopping";
 
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
@@ -263,9 +259,7 @@ fn ceremony_complete() -> bool {
 }
 
 fn migration_holds_mint() -> bool {
-    std::fs::metadata(MIGRATE_HOLD).is_ok()
-        || std::fs::metadata(TARGET_HOLD).is_ok()
-        || std::fs::metadata(BACKUP_STOPPING).is_ok()
+    std::fs::metadata(MIGRATE_HOLD).is_ok() || std::fs::metadata(TARGET_HOLD).is_ok()
 }
 
 fn ensure_forward() {
