@@ -6,7 +6,7 @@
 # ZNS_NETWORK selects $ZNS_HOPS/<network>. Downloads that network's files,
 # zns-<network>-*. Writes them without the prefix under
 # $ZNS_HOPS/<network>/images/<tag>/release/: zns-initrd.img, snp-measurement.txt,
-# release-manifest.json, and, when the release has them for this network,
+# release-manifest.json, snp-measurement.bundle.jsonl, and, when the release has them for this network,
 # vmlinuz and OVMF.amdsev.fd, the upgrade document and the same-release
 # backup document. Each document
 # is upgrade.toml or backup.toml, the .bin beside it, and the attestation
@@ -146,10 +146,10 @@ verify_release() {
     rm -rf "$verified"
     return 1
   fi
-  if ! python3 - "$dir" "$tag" "$network" "$with_upgrade" "$verified/upgrade.json" "$dir/upgrade.bundle.jsonl" "$with_backup" "$verified/backup.json" "$with_kernel" <<'PY'
+  if ! python3 - "$dir" "$tag" "$network" "$with_upgrade" "$verified/upgrade.json" "$dir/upgrade.bundle.jsonl" "$with_backup" "$verified/backup.json" "$with_kernel" "$verified/measurement.json" "$dir/snp-measurement.bundle.jsonl" <<'PY'
 import hashlib, json, pathlib, struct, sys, tomllib
 
-directory, tag, network, with_upgrade, verified_path, bundle_path, with_backup, backup_verified, with_kernel = sys.argv[1:]
+directory, tag, network, with_upgrade, verified_path, bundle_path, with_backup, backup_verified, with_kernel, measurement_verified, measurement_bundle = sys.argv[1:]
 root = pathlib.Path(directory)
 initrd = (root / "zns-initrd.img").read_bytes()
 initrd_sha = hashlib.sha256(initrd).digest()
@@ -241,6 +241,11 @@ def check_document(bin_name, toml_name, verified_file, bundle_out, same_release)
         raise SystemExit("gh attestation verify did not return the signed bundle")
     bundle = verified[0]["attestation"]["bundle"]
     pathlib.Path(bundle_out).write_text(json.dumps(bundle, separators=(",", ":")) + "\n")
+
+verified = json.loads(pathlib.Path(measurement_verified).read_text())
+if not verified or "attestation" not in verified[0]:
+    raise SystemExit("gh attestation verify did not return the measurement's signed bundle")
+pathlib.Path(measurement_bundle).write_text(json.dumps(verified[0]["attestation"]["bundle"], separators=(",", ":")) + "\n")
 
 if with_upgrade == "1":
     check_document("upgrade.bin", "upgrade.toml", verified_path, bundle_path, False)
@@ -366,6 +371,7 @@ rm -f "$release_dir/upgrade.bin" "$release_dir/upgrade.toml" "$release_dir/upgra
 rm -f "$release_dir/backup.bin" "$release_dir/backup.toml" "$release_dir/backup.bundle.jsonl"
 install_file zns-initrd.img
 install_file snp-measurement.txt
+install_file snp-measurement.bundle.jsonl
 install_file release-manifest.json
 if [[ "$with_kernel" -eq 1 ]]; then
   install_file vmlinuz

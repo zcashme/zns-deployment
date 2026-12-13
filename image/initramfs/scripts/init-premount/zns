@@ -523,6 +523,39 @@ watch_source() {
   source_wait=1
 }
 
+# sign-release puts a release's measurement, its attestation bundle and its
+# tag in sign/ of the next upgrade directory. The answer is id-block.bin and
+# id-auth.bin, or failed, in sign/ of the next transport directory.
+sign_watch() {
+  if grep -q ' /upgrade-next ' /proc/mounts; then
+    sign_in=/upgrade-next/sign
+    sign_out=/migration-next/sign
+  else
+    sign_in=/upgrade/sign
+    sign_out=/migration/sign
+  fi
+  [ -f "$sign_in/tag" ] || return 0
+  source_allowed || return 0
+  if channel_has "$sign_out" id-auth.bin failed; then
+    return 0
+  fi
+  sign_tag="$(head -n 1 "$sign_in/tag")"
+  mkdir -p "$sign_out" || return 1
+  log "signing the ID block of $sign_tag"
+  if /usr/local/bin/zns-migrate sign \
+    --input-capsule "$STATE_DIR/keys/zns_seed.capsule" \
+    --measurement "$sign_in/measurement.txt" \
+    --attestation-bundle "$sign_in/bundle.jsonl" \
+    --tag "$sign_tag" \
+    --out-dir "$sign_out" >>"$STATE_DIR/log/migrate.log" 2>&1; then
+    log "signed the ID block of $sign_tag"
+  else
+    status=$?
+    printf '%s\n' "$status" >"$sign_out/failed"
+    log "signing the ID block of $sign_tag failed ($status)"
+  fi
+}
+
 migrate_watch() {
   if ! grep -q ' /upgrade ' /proc/mounts; then
     log "no upgrade mount; migration watch idle"
@@ -543,6 +576,7 @@ migrate_watch() {
       watch_target || true
     else
       watch_source || true
+      sign_watch || true
       release_target_hold || true
     fi
     sleep 5 || true

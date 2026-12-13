@@ -43,6 +43,7 @@ The output must equal the release's `zns-mainnet-snp-measurement.txt`. The measu
 | `launch/fetch-zebra-snapshot` | Download a Zebra snapshot this build can open |
 | `launch/install-zebra-snapshot` | Put that snapshot on a new target Zebra disk |
 | `launch/launch-target` | Boot the target guest against the live hop |
+| `launch/sign-release` | Have the live guest sign a release's ID block, for `launch-target` to launch it with |
 | `launch/migrate` | Fetch the release, boot the target, publish the upgrade, record the tag after `receipt.bin` |
 | `launch/prepare-host` | Install QEMU, sshfs, tmux and gh |
 | `.github/workflows/release.yml` | Build, measure, and attest each network; publish one release |
