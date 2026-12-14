@@ -15,7 +15,7 @@ KERNEL="${KERNEL:-$ROOT/build/vmlinuz}"
 INITRD="${INITRD:-$ROOT/build/zns-initrd.img}"
 # rdinit makes /scripts/init-premount/zns PID 1.
 CMDLINE="${CMDLINE:-console=ttyS0 rdinit=/scripts/init-premount/zns}"
-# build-image.sh builds it; launch-genesis and launch-target take the release's copy
+# build-image.sh builds it; launch-genesis and move-target take the release's copy
 # that fetch-release verified. Either way it must match ovmf_fd_sha256.
 OVMF="${OVMF:-$ROOT/build/OVMF.amdsev.fd}"
 # The testnet command omits policy=. QEMU's default is 0x30000.

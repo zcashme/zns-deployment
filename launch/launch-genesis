@@ -55,7 +55,7 @@ network="$(hops_network "$hops")" || exit 1
 if [[ -f "$hops/current" ]]; then
   existing="$(read_current "$hops")"
   if [[ "$existing" != "$version" ]]; then
-    echo "current is $existing; run migrate to move to another tag" >&2
+    echo "current is $existing; run upgrade or move-target to change it" >&2
     exit 1
   fi
 fi

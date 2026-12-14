@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Boot the new guest of a move on empty disks, and record it as live once it
+# has the seed.
+#
+#   sudo ZNS_NETWORK=testnet ./launch/move-target v0.1.x
+#
+# The new guest's channel is incoming/transport. Files between that channel
+# and the live guest's are carried by hand, as "Moving a guest" in the README
+# says. current names the new release once the new guest has written
+# receipt.bin. Run again after an interruption to keep waiting.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=hops.sh
+source "$HERE/hops.sh"
+
+ZNS_IMG_SIZE="${ZNS_IMG_SIZE:-4G}"
+
+if [[ "$#" -ne 1 ]]; then
+  echo "usage: move-target <v*-tag>" >&2
+  exit 1
+fi
+
+to="$1"
+require_tag "$to"
+refuse_state_disk_overrides
+require_root
+
+for cmd in truncate mkfs.ext4 tmux; do
+  if ! command -v "$cmd" >/dev/null; then
+    echo "missing $cmd" >&2
+    exit 1
+  fi
+done
+
+hops="$(hops_root)" || exit 1
+network="$(hops_network "$hops")" || exit 1
+name="$(guest_qemu_name "$to")" || exit 1
+session="$(guest_session target)" || exit 1
+zns_img="$hops/images/${to}/zns-state.img"
+zebra_img="$hops/images/${to}/zebra-state.img"
+upgrade="$hops/incoming/upgrade"
+channel="$hops/incoming/transport"
+next_upgrade="$hops/upgrade-from-${to}"
+next_transport="$hops/transport-from-${to}"
+console="$hops/logs/${to}.console"
+pidfile="$hops/logs/${to}.pid"
+
+qemu_line() {
+  pgrep -af qemu-system-x86_64 | grep -F -- "-name ${name} -nographic" | head -n 1 || true
+}
+
+if [[ -f "$hops/current" && "$(read_current "$hops")" == "$to" ]]; then
+  echo "$to is already live on this host; launch/upgrade restarts it on another release" >&2
+  exit 1
+fi
+
+line="$(qemu_line)"
+if [[ -n "$line" ]]; then
+  echo "$name is already running (pid ${line%% *})"
+else
+  if [[ -e "$zns_img" ]]; then
+    echo "$zns_img exists; a move boots the new guest only on an empty disk" >&2
+    exit 1
+  fi
+  if operator_tmux has-session -t "$session" 2>/dev/null; then
+    echo "tmux session ${session} already exists" >&2
+    exit 1
+  fi
+  for dir in "$upgrade" "$channel" "$next_upgrade" "$next_transport"; do
+    if [[ -e "$dir" && -n "$(ls -A "$dir")" ]]; then
+      echo "$dir is not empty; clear it before a new move" >&2
+      exit 1
+    fi
+  done
+
+  "$HERE/fetch-release" "$to"
+  release_dir="$hops/images/${to}/release"
+  initrd="$release_dir/zns-initrd.img"
+  if [[ -z "${KERNEL:-}" && -s "$release_dir/vmlinuz" ]]; then
+    KERNEL="$release_dir/vmlinuz"
+  fi
+  if [[ -z "${OVMF:-}" && -s "$release_dir/OVMF.amdsev.fd" ]]; then
+    OVMF="$release_dir/OVMF.amdsev.fd"
+  fi
+  if [[ ! -s "$initrd" || -L "$initrd" ]]; then
+    echo "missing $initrd" >&2
+    exit 1
+  fi
+  if [[ ! -s "$release_dir/upgrade.bin" ]]; then
+    echo "release $to has no upgrade document for $network" >&2
+    echo "run the release workflow on $to with the live guest's values first" >&2
+    exit 1
+  fi
+  release_id_block "$hops/images/${to}" || exit 1
+  if [[ -z "${ID_BLOCK:-}" ]]; then
+    echo "no ID block in $hops/images/${to}; $to launches without one and seals under its measurement"
+  fi
+
+  mkdir -p "$upgrade" "$next_upgrade" "$hops/logs"
+  open_transport_dir "$channel" "${SUDO_USER:-}"
+  open_transport_dir "$next_transport" "${SUDO_USER:-}"
+  cp "$release_dir/upgrade.toml" "$upgrade/upgrade.toml"
+  cp "$release_dir/upgrade.bundle.jsonl" "$upgrade/upgrade.bundle.jsonl"
+  cp "$release_dir/upgrade.bin" "$upgrade/upgrade.bin.partial"
+  mv "$upgrade/upgrade.bin.partial" "$upgrade/upgrade.bin"
+
+  if [[ -L "$zebra_img" ]]; then
+    echo "$zebra_img is a symlink; refusing to use it" >&2
+    exit 1
+  fi
+  echo "creating $zns_img ($ZNS_IMG_SIZE)"
+  truncate -s "$ZNS_IMG_SIZE" "$zns_img"
+  mkfs.ext4 -q -F "$zns_img"
+  if [[ -e "$zebra_img" ]]; then
+    echo "keeping $zebra_img"
+  else
+    "$HERE/install-zebra-snapshot" "$to"
+  fi
+
+  ports="$(network_ports target)" || exit 1
+  read_port_choice "$ports"
+
+  runner="$hops/logs/${to}.launch"
+  {
+    printf '%s\n' '#!/bin/bash'
+    printf 'export ZNS_STATE_IMG=%q\n' "$zns_img"
+    printf 'export ZEBRA_STATE_IMG=%q\n' "$zebra_img"
+    printf 'export INITRD=%q\n' "$initrd"
+    printf 'export ZNS_QEMU_NAME=%q\n' "$name"
+    printf 'export ZNS_MINT_FWD=%q\n' "$mint_fwd"
+    printf 'export ZNS_ZEBRA_FWD=%q\n' "$zebra_fwd"
+    printf 'export ZNS_9P=%q\n' "upgrade|${upgrade}|ro;transport|${channel}|rw;upgrade-next|${next_upgrade}|ro;transport-next|${next_transport}|rw"
+    for var in KERNEL OVMF MEM ID_BLOCK ID_AUTH; do
+      if [[ -n "${!var:-}" ]]; then
+        printf 'export %s=%q\n' "$var" "${!var}"
+      fi
+    done
+    printf 'exec %q\n' "$HERE/launch-guest.sh"
+  } >"$runner"
+  chmod 755 "$runner"
+
+  : >"$console"
+  if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
+    chown "$SUDO_USER" "$console" || true
+    session_cmd="exec sudo -n $(printf '%q' "$runner")"
+  else
+    session_cmd="exec $(printf '%q' "$runner")"
+  fi
+
+  echo "new guest session: ${session}"
+  echo "new guest console: $console"
+  operator_tmux new-session -d -s "$session" "$session_cmd" \; \
+    pipe-pane -t "$session" -o "cat >> $(printf '%q' "$console")"
+  sleep 2
+  line="$(qemu_line)"
+  if [[ -z "$line" ]]; then
+    echo "$name exited" >&2
+    tail -n 40 "$console" >&2 || true
+    operator_tmux kill-session -t "$session" 2>/dev/null || true
+    exit 1
+  fi
+  printf '%s\n' "${line%% *}" >"$pidfile"
+  write_host_ports "$hops" "$to" target "$mint_fwd" "$zebra_fwd" "$port_why"
+  echo "$name pid ${line%% *}"
+fi
+
+echo "new guest's channel: $channel"
+echo "waiting for $channel/receipt.bin"
+while [[ ! -s "$channel/receipt.bin" ]]; do
+  if [[ -z "$(qemu_line)" ]]; then
+    echo "$name exited before receipt.bin" >&2
+    exit 1
+  fi
+  sleep 5
+done
+write_current "$hops" "$to"
+echo "current is now $to"
+echo "its mint starts once source.paused from the old guest's channel is in $channel"

@@ -2,7 +2,7 @@
 #
 # Each network has its own directory, $ZNS_HOPS/<network>/. current in that
 # directory is the release tag of the guest that is live for that network.
-# It is a name, not a counter. migrate writes the next tag only after
+# It is a name, not a counter. move-target writes the next tag only after
 # receipt.bin appears, and it does not compare version numbers.
 #
 # ZNS_NETWORK is mainnet or testnet on every command. The directory records
@@ -424,105 +424,7 @@ operator_tmux() {
   fi
 }
 
-# Write one line onto a guest's serial console. The pane tty shows it
-# without that line being typed into QEMU.
-console_line() {
-  local session="$1" text="$2" tty
-  tty="$(operator_tmux display-message -p -t "$session" '#{pane_tty}' 2>/dev/null || true)"
-  if [[ -n "$tty" && -w "$tty" ]]; then
-    printf '%s\n' "$text" >"$tty" || true
-  fi
-  echo "$text"
-}
-
-# True when the pane in the session is the QEMU named zns-<tag>, or started it.
-qemu_in_session() {
-  local session="$1" tag="$2" pane pid cur hops=0 qname
-  pane="$(operator_tmux display-message -p -t "$session" '#{pane_pid}' 2>/dev/null || true)"
-  [[ "$pane" =~ ^[0-9]+$ ]] || return 1
-  qname="$(guest_qemu_name "$tag")" || return 1
-  pid="$(pgrep -af qemu-system-x86_64 | grep -F -- "-name ${qname} -nographic" | head -n 1 || true)"
-  pid="${pid%% *}"
-  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
-  cur="$pid"
-  while [[ "$cur" =~ ^[0-9]+$ && "$cur" != "0" && "$cur" != "1" && "$hops" -lt 20 ]]; do
-    if [[ "$cur" == "$pane" ]]; then
-      return 0
-    fi
-    cur="$(ps -o ppid= -p "$cur" 2>/dev/null | tr -d '[:space:]' || true)"
-    hops=$((hops + 1))
-  done
-  return 1
-}
-
-# Host ports of the running guest for this tag, "mint N zebra N", or empty.
-guest_host_ports() {
-  local tag="$1" name line mint="" zebra=""
-  name="$(guest_qemu_name "$tag")" || return 1
-  line="$(pgrep -af qemu-system-x86_64 | grep -F -- "-name ${name} -nographic" | head -n 1 || true)"
-  if [[ -z "$line" ]]; then
-    return 0
-  fi
-  read -r mint zebra < <(parse_forward_ports "$line")
-  if [[ -n "$mint" && -n "$zebra" ]]; then
-    printf 'mint %s zebra %s\n' "$mint" "$zebra"
-  fi
-}
-
-# The rename line. $3 is the host-port phrase from guest_host_ports, or empty.
-switch_line() {
-  if [[ -n "${3:-}" ]]; then
-    printf 'Switched from %s to %s in tmux. Host ports %s.\n' "$1" "$2" "$3"
-  else
-    printf 'Switched from %s to %s in tmux.\n' "$1" "$2"
-  fi
-}
-
-# The live guest occupies zns-<network>-source. The guest being moved
-# occupies zns-<network>-target until receipt.bin, then takes that name.
-# The previous guest keeps running as zns-<network>-previous until its
-# session is closed. Each rename line names the host ports that guest keeps.
-# A missing target session is a finished rename only when that QEMU is
-# already the source pane. Any other absence leaves current unchanged.
-claim_source_session() {
-  local from="$1" to="$2" retired=0 source target previous ports=""
-  source="$(guest_session source)" || return 1
-  target="$(guest_session target)" || return 1
-  previous="$(guest_session previous)" || return 1
-  if ! operator_tmux has-session -t "$target" 2>/dev/null; then
-    if qemu_in_session "$source" "$to"; then
-      ports="$(guest_host_ports "$to" || true)"
-      if [[ -n "$ports" ]]; then
-        echo "target qemu is already in tmux session ${source}. Host ports ${ports}."
-      else
-        echo "target qemu is already in tmux session ${source}"
-      fi
-      return 0
-    fi
-    echo "tmux session ${target} is missing; current stays ${from}." >&2
-    return 1
-  fi
-  if operator_tmux has-session -t "$source" 2>/dev/null; then
-    if operator_tmux has-session -t "$previous" 2>/dev/null; then
-      echo "tmux session ${previous} already exists; the new guest stays in ${target}" >&2
-      echo "current stays ${from}. Stop that guest, close ${previous}, and run migrate again." >&2
-      return 1
-    fi
-    operator_tmux rename-session -t "$source" "$previous"
-    ports="$(guest_host_ports "$from" || true)"
-    console_line "$previous" "$(switch_line "$source" "$previous" "$ports")"
-    console_line "$previous" "The version ${to} has the seed. Keep ${from} running until this console says this mint is stopped for good."
-    retired=1
-  fi
-  operator_tmux rename-session -t "$target" "$source"
-  ports="$(guest_host_ports "$to" || true)"
-  console_line "$source" "$(switch_line "$target" "$source" "$ports")"
-  if [[ "$retired" -eq 0 ]]; then
-    echo "The version ${to} has the seed. Keep ${from} running until its console says this mint is stopped for good."
-  fi
-}
-
-# migrate and launch-target choose their own disk files. A path supplied by
+# move-target and upgrade choose their own disk files. A path supplied by
 # the caller could be the live guest's image.
 refuse_state_disk_overrides() {
   if [[ -n "${ZNS_STATE_IMG:-}${ZEBRA_STATE_IMG:-}${TARGET_ZNS_STATE_IMG:-}${TARGET_ZEBRA_STATE_IMG:-}" ]]; then
