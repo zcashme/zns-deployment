@@ -354,6 +354,12 @@ watch_source() {
     sup=/upgrade
     strn=/migration
   fi
+  if [ -f "$STATE_DIR/migrate-source.hold" ] && [ -f "$strn/encrypted_seed.bin" ] &&
+    [ ! -f "$strn/source.paused" ]; then
+    printf 'paused\n' >"$strn/source.paused.new" || return
+    mv "$strn/source.paused.new" "$strn/source.paused" || return
+    log "this mint is stopped for good; the target mint can run"
+  fi
   if [ "$source_wait" -eq 1 ]; then
     if channel_has "$strn" source.ready offer.bin attestation.bin encrypted_seed.bin \
       source_attestation.bin receipt.bin receipt_attestation.bin \
@@ -389,9 +395,6 @@ watch_source() {
     --input-capsule "$STATE_DIR/keys/zns_seed.capsule" \
     --timeout-secs 86400 >>"$STATE_DIR/log/migrate.log" 2>&1
   status=$?
-  printf 'paused\n' >"$strn/source.paused.new" || return
-  mv "$strn/source.paused.new" "$strn/source.paused" || return
-  log "this mint is stopped for good; the target mint can run"
   if [ "$status" -eq 0 ]; then
     log "migration source finished"
     return
