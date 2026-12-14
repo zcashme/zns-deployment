@@ -4,8 +4,8 @@
 //! has passed /metrics, restart that process once three checks fail. Leave
 //! Zebra alone during its first sync. Start mint only while Zebra's /ready
 //! check is succeeding and the ceremony is complete. A migrate-source.hold
-//! file keeps mint stopped. The source of a move writes it after the
-//! receipt, and this mint stays stopped for good. A migrate-target.hold file
+//! file keeps mint stopped. The source of a move writes it before the seed
+//! leaves, and this mint stays stopped for good. A migrate-target.hold file
 //! keeps a target's mint stopped from before its capsule lands until the
 //! source reports that its mint has stopped.
 
