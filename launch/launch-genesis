@@ -77,7 +77,7 @@ if [[ ! -s "$INITRD" || -L "$INITRD" ]]; then
   exit 1
 fi
 INITRD="$(realpath "$INITRD")"
-disk_id_block "$zns_img" || exit 1
+release_id_block "$hops/images/${version}" || exit 1
 # A local build skips the release checks. Its baked Zebra config still has to
 # name this host's network.
 if ! built="$(gzip -dc "$INITRD" | cpio -i --quiet --to-stdout etc/zebra/zebrad.toml |

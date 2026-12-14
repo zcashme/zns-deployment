@@ -362,12 +362,12 @@ write_current() {
   mv "$hops/current.next" "$hops/current"
 }
 
-# The ID block a ZNS disk was born with. sign-release keeps one only in the
-# folder of a disk that does not exist yet, so a block beside a disk means
-# that disk's guest was first launched with it and needs it on every launch.
-disk_id_block() {
-  local dir
-  dir="$(dirname "$1")"
+# The ID block a launch of a release passes to QEMU. sign-release keeps it in
+# images/<tag>/ beside that release. Under the seed's ID key, one state disk
+# boots each release it is upgraded to, so the block belongs to the release
+# and not to the disk.
+release_id_block() {
+  local dir="$1"
   if [[ ! -e "$dir/id-block.bin" && ! -e "$dir/id-auth.bin" ]]; then
     return 0
   fi

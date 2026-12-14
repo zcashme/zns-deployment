@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Restart the live guest on another release, on the same disks.
+#
+#   sudo ZNS_NETWORK=testnet ./launch/upgrade v0.1.x
+#
+# The live guest must have been launched with an ID block: its capsule is
+# sealed under the seed's ID key, so any release it signs an ID block for
+# opens that capsule on this chip. The live guest signs the release's ID
+# block, then its QEMU stops and the release starts on the same disks and
+# host ports in the same tmux session. If the release does not start, the
+# previous release starts again and current stays on it.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=hops.sh
+source "$HERE/hops.sh"
+
+if [[ "$#" -ne 1 ]]; then
+  echo "usage: upgrade <v*-tag>" >&2
+  exit 1
+fi
+
+to="$1"
+require_tag "$to"
+refuse_state_disk_overrides
+require_root
+unset INITRD KERNEL OVMF ID_BLOCK ID_AUTH ZNS_MINT_FWD ZNS_ZEBRA_FWD
+
+hops="$(hops_root)" || exit 1
+from="$(read_current "$hops")"
+if [[ "$to" == "$from" ]]; then
+  echo "current is already $to" >&2
+  exit 1
+fi
+if [[ -f "$hops/pending" ]]; then
+  echo "a migration to $(head -n 1 "$hops/pending") is pending; finish it first" >&2
+  exit 1
+fi
+if [[ -e "$hops/upgrade-from-${from}/upgrade.bin" ]]; then
+  echo "an upgrade document is waiting in $hops/upgrade-from-${from}; finish or clear that migration first" >&2
+  exit 1
+fi
+
+name="$(guest_qemu_name "$from")" || exit 1
+line="$(pgrep -af qemu-system-x86_64 | grep -F -- "-name ${name} -nographic" | head -n 1 || true)"
+if [[ -z "$line" ]]; then
+  echo "$name is not running" >&2
+  exit 1
+fi
+if [[ "$line" != *",id-block="* ]]; then
+  echo "$name was launched without an ID block, so only $from opens its capsule; migrate it once to a release launched with an ID block" >&2
+  exit 1
+fi
+pid="${line%% *}"
+mapfile -t disks < <(grep -oE 'file=[^, ]+,if=virtio' <<<"$line" | sed -E 's/^file=//; s/,if=virtio$//')
+if [[ "${#disks[@]}" -ne 2 ]]; then
+  echo "could not read the two state disks of $name" >&2
+  exit 1
+fi
+read -r mint_fwd zebra_fwd < <(parse_forward_ports "$line")
+if [[ -z "$mint_fwd" || -z "$zebra_fwd" ]]; then
+  echo "could not read the host ports of $name" >&2
+  exit 1
+fi
+
+"$HERE/fetch-release" "$to"
+if [[ ! -s "$hops/images/${to}/id-block.bin" || ! -s "$hops/images/${to}/id-auth.bin" ]]; then
+  "$HERE/sign-release" "$to"
+fi
+
+session="$(guest_session source)" || exit 1
+echo "stopping $name (pid $pid)"
+kill "$pid"
+ticks=0
+while kill -0 "$pid" 2>/dev/null; do
+  ticks=$((ticks + 1))
+  if ((ticks > 60)); then
+    echo "$name did not stop after 60 seconds; current stays $from" >&2
+    exit 1
+  fi
+  sleep 1
+done
+ticks=0
+while operator_tmux has-session -t "$session" 2>/dev/null; do
+  ticks=$((ticks + 1))
+  if ((ticks > 10)); then
+    operator_tmux kill-session -t "$session" 2>/dev/null || true
+    break
+  fi
+  sleep 1
+done
+
+start() {
+  write_current "$hops" "$1"
+  ZNS_STATE_IMG="${disks[0]}" ZEBRA_STATE_IMG="${disks[1]}" \
+    ZNS_MINT_FWD="$mint_fwd" ZNS_ZEBRA_FWD="$zebra_fwd" \
+    "$HERE/launch-genesis" "$1"
+}
+
+if start "$to"; then
+  echo "current is now $to"
+  exit 0
+fi
+echo "$to did not start; starting $from again" >&2
+if start "$from"; then
+  echo "current stays $from" >&2
+else
+  echo "$from did not start either; current is $from" >&2
+fi
+exit 1

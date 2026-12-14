@@ -105,6 +105,16 @@ Attach to the live guest with `tmux attach -t zns-<network>-source`. Its console
 
 If `migrate` says the transport directory already has files, delete the files in `/home/ubuntu/zns-hops/<network>/transport-from-<old-tag>` and run `migrate` again. `current` stays on the old release until the move lands. Do not delete or recreate the live guest's disk images.
 
+## Upgrading the live guest
+
+Once the live guest was launched with an ID block, its capsule is sealed under the seed's ID key, and any release it signs an ID block for opens that capsule on this chip. An upgrade on this host is then a restart on the same disks:
+
+```bash
+sudo ZNS_NETWORK=testnet ./launch/upgrade v0.1.x
+```
+
+The live guest signs the release's ID block from its upgrade document, so the release workflow must have run on that tag with the live guest's values. Then its QEMU stops, and the release starts on the same disks and host ports in `zns-<network>-source`. The seed does not move, and Zebra keeps its chain. The mint is down from the stop until its wallet scan ends. If the release does not start, the previous release starts again and `current` stays on it. A live guest launched without an ID block is refused: migrate it once to a release launched with an ID block.
+
 ## Preparing a host
 
 On a new machine, from a checkout of this release:
