@@ -258,30 +258,15 @@ channel_has() {
 
 upgrade_ready() {
   dir="$1"
-  [ -f "$dir/upgrade.toml" ] && [ -f "$dir/upgrade.bin" ] && [ -f "$dir/upgrade.bundle.jsonl" ]
+  [ -f "$dir/upgrade.bin" ] && [ -f "$dir/upgrade.bundle.jsonl" ]
 }
 
-# The source done line is the sequence, both measurements, and the artifact
-# hash.
-document_line() {
-  dir="$1"
-  seq=$(grep '^sequence = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  from=$(grep '^from_measurement = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  to=$(grep '^to_measurement = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  art=$(grep '^artifact_hash = ' "$dir/upgrade.toml" 2>/dev/null || true)
-  if [ -z "$seq" ] || [ -z "$from" ] || [ -z "$to" ] || [ -z "$art" ]; then
-    return 0
-  fi
-  printf '%s|%s|%s|%s\n' "$seq" "$from" "$to" "$art"
-}
-
-# zns-migrate and document_line read this copy.
+# zns-migrate reads this copy.
 # The 9p directory stays writable by the host.
 stage_document() {
   src="$1"
   rm -rf /run/zns-upgrade
   mkdir -p /run/zns-upgrade || return 1
-  cp "$src/upgrade.toml" /run/zns-upgrade/upgrade.toml || return 1
   cp "$src/upgrade.bundle.jsonl" /run/zns-upgrade/upgrade.bundle.jsonl || return 1
   cp "$src/upgrade.bin" /run/zns-upgrade/upgrade.bin || return 1
 }
@@ -296,32 +281,14 @@ source_allowed() {
   [ -f "$STATE_DIR/keys/zns_seed.capsule" ] && ceremony_complete
 }
 
-already_done() {
-  line="$1"
-  [ -n "$line" ] || return 1
-  [ -f "$STATE_DIR/migrate-source.done" ] || return 1
-  done_line=""
-  IFS= read -r done_line <"$STATE_DIR/migrate-source.done" || true
-  [ "$done_line" = "$line" ]
-}
-
-# After the receipt, this mint stops for good. source.paused tells the target
-# that it has stopped, and only then does the target start its own mint.
 stop_mint_for_good() {
-  strn="$1"
-  if [ -f "$strn/source.paused" ]; then
-    return 0
-  fi
   if [ ! -f "$STATE_DIR/migrate-source.hold" ]; then
     printf 'hold\n' >"$STATE_DIR/migrate-source.hold" || return 1
-    log "receipt accepted; stopping this mint for good"
+    log "stopping this mint for good before the seed leaves"
   fi
   if pidof zns-mint >/dev/null 2>&1; then
-    return 0
+    return 1
   fi
-  printf 'paused\n' >"$strn/source.paused.new" || return 1
-  mv "$strn/source.paused.new" "$strn/source.paused" || return 1
-  log "this mint is stopped for good; the target mint can run"
   return 0
 }
 
@@ -357,12 +324,8 @@ watch_target() {
     return
   fi
   mkdir -p "$STATE_DIR/keys" || return
-  # The source mint serves until the receipt, so this guest takes the seed
-  # only once its own Zebra is ready. The hold is on the state disk before
-  # the capsule lands, so a restart cannot start this mint early.
-  if ! http_ok http://127.0.0.1:8080/ready; then
-    return
-  fi
+  # The hold is on the state disk before the capsule lands, so a restart
+  # cannot start this mint early.
   rm -f /migration/source.paused
   printf 'hold\n' >"$STATE_DIR/migrate-target.hold" || return
   log "running zns-migrate target"
@@ -391,6 +354,12 @@ watch_source() {
     sup=/upgrade
     strn=/migration
   fi
+  if [ -f "$STATE_DIR/migrate-source.hold" ] && [ -f "$strn/encrypted_seed.bin" ] &&
+    [ ! -f "$strn/source.paused" ]; then
+    printf 'paused\n' >"$strn/source.paused.new" || return
+    mv "$strn/source.paused.new" "$strn/source.paused" || return
+    log "this mint is stopped for good; the target mint can run"
+  fi
   if [ "$source_wait" -eq 1 ]; then
     if channel_has "$strn" source.ready offer.bin attestation.bin encrypted_seed.bin \
       source_attestation.bin receipt.bin receipt_attestation.bin \
@@ -409,12 +378,6 @@ watch_source() {
   fi
   upgrade_ready "$sup" || return
   stage_document "$sup" || return
-  identity="$(document_line /run/zns-upgrade)"
-  [ -n "$identity" ] || return
-  if already_done "$identity"; then
-    stop_mint_for_good "$strn" || return
-    return
-  fi
   if channel_has "$strn" source.ready offer.bin attestation.bin encrypted_seed.bin \
     source_attestation.bin receipt.bin receipt_attestation.bin \
     zns_custody_manifest.toml; then
@@ -422,8 +385,8 @@ watch_source() {
     source_wait=1
     return
   fi
+  stop_mint_for_good || return
   rm -f "$strn/source.paused"
-  # Mint keeps serving through the handoff. It reads the capsule only at boot.
   log "running zns-migrate source"
   /usr/local/bin/zns-migrate source \
     --upgrade-document /run/zns-upgrade/upgrade.bin \
@@ -433,9 +396,7 @@ watch_source() {
     --timeout-secs 86400 >>"$STATE_DIR/log/migrate.log" 2>&1
   status=$?
   if [ "$status" -eq 0 ]; then
-    printf '%s\n' "$identity" >"$STATE_DIR/migrate-source.done.new" || return
-    mv "$STATE_DIR/migrate-source.done.new" "$STATE_DIR/migrate-source.done" || return
-    stop_mint_for_good "$strn" || return
+    log "migration source finished"
     return
   fi
   log "migration source failed ($status); waiting for an empty transport directory"
