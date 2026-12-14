@@ -118,7 +118,7 @@ Carry these files between the two channels, in this order. Each file appears in 
 
 Copy each file into the other channel as `.<name>.tmp`, then rename it to `<name>` in that channel. A guest reads a file as soon as its name appears, so it must never see a partial copy. Every file is encrypted to the other guest or covered by a report its chip signed, so how a file travels does not matter. When both guests run on one machine, both channels are in the network's directory there.
 
-The new guest takes the seed at step 3 and writes its receipt. Its mint starts after step 5, once its Zebra is ready and its wallet is scanned. A live guest on v3.1.0 or earlier keeps its mint serving until step 4. A live guest on a later release stops it before step 1. The old guest's console logs `this mint is stopped for good` when it writes `source.paused`.
+The new guest takes the seed at step 3 and writes its receipt. Its mint starts after step 5, once its Zebra is ready and its wallet is scanned. A live guest on v3.1.0 or earlier keeps its mint serving until step 4. A live guest on a later release stops it before step 1. The old guest's console logs `this mint is stopped for good` when it writes `source.paused`. If the new guest restarts before step 5, for example after a host reboot, it no longer reads `incoming/transport/`: carry `source.paused` into `transport-from-<tag>/` on its host instead.
 
 Once the new guest mints, stop the old one: attach to its session, then `Ctrl-a c`, then `quit`. Its disks keep its copy of the seed. Never start another move from those disks while the guest that took the seed is running.
 
