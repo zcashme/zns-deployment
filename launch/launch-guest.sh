@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Launch the measured guest under SEV-SNP. Takes no arguments.
 #
-# launch-genesis and launch-target call this. Each one sets ZNS_STATE_IMG and
+# launch-genesis and move-target call this. Each one sets ZNS_STATE_IMG and
 # ZEBRA_STATE_IMG to the host disk images before the call. launch-genesis takes
-# those paths from the operator. launch-target sets them to its own disks under
+# those paths from the operator. move-target sets them to its own disks under
 # the hops directory. The state disks are not part of the measurement.
 #
 # ZNS_9P is optional: tag|hostpath|ro-or-rw entries separated by semicolons.

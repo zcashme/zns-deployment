@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Have the live guest hand its seed to the new guest of a move.
+#
+#   sudo ZNS_NETWORK=testnet ./launch/move-source v0.1.x
+#
+# Fetches and verifies the release and puts its upgrade document in the live
+# guest's upgrade directory. The live guest then stops its mint for good and
+# answers in its channel, transport-from-<live>. Files between that channel
+# and the new guest's are carried by hand, as "Moving a guest" in the README
+# says.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=hops.sh
+source "$HERE/hops.sh"
+
+if [[ "$#" -ne 1 ]]; then
+  echo "usage: move-source <v*-tag>" >&2
+  exit 1
+fi
+
+to="$1"
+require_tag "$to"
+require_root
+
+hops="$(hops_root)" || exit 1
+from="$(read_current "$hops")"
+upgrade="$hops/upgrade-from-${from}"
+channel="$hops/transport-from-${from}"
+release_dir="$hops/images/${to}/release"
+if [[ ! -d "$upgrade" || ! -d "$channel" ]]; then
+  echo "missing $upgrade or $channel; launch-genesis mounts these for the live guest" >&2
+  exit 1
+fi
+name="$(guest_qemu_name "$from")" || exit 1
+if ! pgrep -af qemu-system-x86_64 | grep -qF -- "-name ${name} -nographic"; then
+  echo "$name is not running; only the live guest can hand off its seed" >&2
+  exit 1
+fi
+if [[ -e "$upgrade/upgrade.bin" ]]; then
+  echo "$upgrade already holds an upgrade document; clear it and $channel before a new move" >&2
+  exit 1
+fi
+for file in source.ready offer.bin attestation.bin encrypted_seed.bin \
+  source_attestation.bin zns_custody_manifest.toml receipt.bin \
+  receipt_attestation.bin source.paused; do
+  if [[ -e "$channel/$file" ]]; then
+    echo "$channel has $file; clear it before a new move" >&2
+    exit 1
+  fi
+done
+
+"$HERE/fetch-release" "$to"
+if [[ ! -s "$release_dir/upgrade.bin" ]]; then
+  echo "release $to has no upgrade document for $(hops_network "$hops")" >&2
+  echo "run the release workflow on $to with the live guest's values first" >&2
+  exit 1
+fi
+
+cp "$release_dir/upgrade.toml" "$upgrade/upgrade.toml"
+cp "$release_dir/upgrade.bundle.jsonl" "$upgrade/upgrade.bundle.jsonl"
+cp "$release_dir/upgrade.bin" "$upgrade/upgrade.bin.partial"
+mv "$upgrade/upgrade.bin.partial" "$upgrade/upgrade.bin"
+echo "the upgrade document for $to is in $upgrade"
+echo "$from stops its mint for good and answers in $channel"

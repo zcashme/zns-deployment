@@ -32,10 +32,6 @@ if [[ "$to" == "$from" ]]; then
   echo "current is already $to" >&2
   exit 1
 fi
-if [[ -f "$hops/pending" ]]; then
-  echo "a migration to $(head -n 1 "$hops/pending") is pending; finish it first" >&2
-  exit 1
-fi
 if [[ -e "$hops/upgrade-from-${from}/upgrade.bin" ]]; then
   echo "an upgrade document is waiting in $hops/upgrade-from-${from}; finish or clear that migration first" >&2
   exit 1
@@ -48,7 +44,12 @@ if [[ -z "$line" ]]; then
   exit 1
 fi
 if [[ "$line" != *",id-block="* ]]; then
-  echo "$name was launched without an ID block, so only $from opens its capsule; migrate it once to a release launched with an ID block" >&2
+  echo "$name was launched without an ID block, so only $from opens its capsule; move it once to a release launched with an ID block" >&2
+  exit 1
+fi
+prefix="$(guest_qemu_name "")" || exit 1
+if pgrep -af qemu-system-x86_64 | grep -F -- "-name ${prefix}" | grep -qvF -- "-name ${name} -nographic"; then
+  echo "another guest of this network runs on this host; stop it before an upgrade" >&2
   exit 1
 fi
 pid="${line%% *}"
