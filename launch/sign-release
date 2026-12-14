@@ -7,7 +7,7 @@
 # document in upgrade-from-<live>/sign/. The guest checks the document as it
 # would for a migration and answers in transport-from-<live>/sign/.
 # id-block.bin and id-auth.bin are kept in images/<tag>/, and launch-target
-# passes them to QEMU. A tag whose ZNS disk already exists gets no ID block:
+# or upgrade passes them to QEMU. A tag whose ZNS disk already exists gets no ID block:
 # that disk's guest was launched without one.
 set -euo pipefail
 
@@ -92,4 +92,4 @@ cp "$answer/id-auth.bin" "$out/id-auth.bin.partial"
 mv "$out/id-block.bin.partial" "$out/id-block.bin"
 mv "$out/id-auth.bin.partial" "$out/id-auth.bin"
 rm -rf "$answer"
-echo "$tag's ID block is in $out; launch-target $tag passes it to QEMU"
+echo "$tag's ID block is in $out; launch-target or upgrade passes it to QEMU"

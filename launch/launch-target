@@ -79,7 +79,7 @@ mkdir -p "$hops/images/${to}"
 
 zns_img="$hops/images/${to}/zns-state.img"
 zebra_img="$hops/images/${to}/zebra-state.img"
-disk_id_block "$zns_img" || exit 1
+release_id_block "$hops/images/${to}" || exit 1
 
 # A rollback can name a tag whose guest still runs, for example as
 # zns-<network>-previous, or whose disks a genesis guest uses. Two guests
