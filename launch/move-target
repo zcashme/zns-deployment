@@ -94,7 +94,8 @@ else
   fi
   release_id_block "$hops/images/${to}" || exit 1
   if [[ -z "${ID_BLOCK:-}" ]]; then
-    echo "no ID block in $hops/images/${to}; $to launches without one and seals under its measurement"
+    echo "no ID block in $hops/images/${to}; run sign-release $to on the live guest's host first" >&2
+    exit 1
   fi
 
   mkdir -p "$upgrade" "$next_upgrade" "$hops/logs"
