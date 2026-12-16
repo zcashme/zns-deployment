@@ -90,7 +90,7 @@ A move hands the seed from the live guest to a new guest on empty disks, on this
 
 To launch the new guest under the seed's ID key, run `sudo ZNS_NETWORK=testnet ./launch/sign-release v0.1.x` on the live guest's host first. The live guest signs the release's ID block into `images/v0.1.x/`. When the new guest goes on another machine, copy `id-block.bin` and `id-auth.bin` into `images/v0.1.x/` there.
 
-A live guest on v3.1.0 or earlier cannot sign an ID block, so it takes two moves to reach the ID key. The first moves it to a release that can sign, launched without an ID block. The second moves it from there to a release launched with the ID block that the first one signs. From then on, an upgrade is a restart.
+A live guest on v3.1.0 or earlier cannot sign an ID block, so it takes two moves to reach the ID key. The first moves it to `v4.0.0-rc.0`, launched without an ID block. The second moves it from there to a release launched with the ID block that `v4.0.0-rc.0` signs. From then on, an upgrade is a restart. Never move a guest on v3.1.0 or earlier to a release after `v4.0.0-rc.0`: such a guest keeps its mint serving until step 4, and only `v4.0.0-rc.0` holds its own mint until the old one stops.
 
 On the new guest's host:
 
@@ -116,11 +116,10 @@ Carry these files between the two channels, in this order. Each file appears in 
 | 2 | new guest | live guest | `offer.bin`, `attestation.bin` |
 | 3 | live guest | new guest | `encrypted_seed.bin`, `source_attestation.bin`, `zns_custody_manifest.toml` |
 | 4 | new guest | live guest | `receipt.bin`, `receipt_attestation.bin` |
-| 5 | live guest | new guest | `source.paused` |
 
 Copy each file into the other channel as `.<name>.tmp`, then rename it to `<name>` in that channel. A guest reads a file as soon as its name appears, so it must never see a partial copy. Every file is encrypted to the other guest or covered by a report its chip signed, so how a file travels does not matter. When both guests run on one machine, both channels are in the network's directory there.
 
-The new guest takes the seed at step 3 and writes its receipt. Its mint starts after step 5, once its Zebra is ready and its wallet is scanned. A live guest on v3.1.0 or earlier keeps its mint serving until step 4. A live guest on a later release stops it before step 1. The old guest's console logs `this mint is stopped for good` when it writes `source.paused`. If the new guest restarts before step 5, for example after a host reboot, it no longer reads `incoming/transport/`: carry `source.paused` into `transport-from-<tag>/` on its host instead.
+The live guest stops its mint before step 1. The new guest takes the seed at step 3 and writes its receipt, and its mint starts once its Zebra is ready and its wallet is scanned. A new guest on `v4.0.0-rc.0` also waits for `source.paused`, which the live guest writes after step 3: carry it as a fifth step.
 
 Once the new guest mints, stop the old one: attach to its session, then `Ctrl-a c`, then `quit`. Its disks keep its copy of the seed. Never start another move from those disks while the guest that took the seed is running.
 

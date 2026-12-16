@@ -176,4 +176,3 @@ while [[ ! -s "$channel/receipt.bin" ]]; do
 done
 write_current "$hops" "$to"
 echo "current is now $to"
-echo "its mint starts once source.paused from the old guest's channel is in $channel"
