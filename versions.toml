@@ -4,17 +4,17 @@
 
 mint_repo = "https://github.com/zcashme/zns-mint.git"
 # The access-code purpose in this commit is zns-access-code-v1.
-mint_commit = "40d851ac2382534ad3bf3c3540ce76f7578e760d"
+mint_commit = "a02dda7bc69246ed1f06557ee46111100563f023"
 
 zebra_repo = "https://github.com/ZcashFoundation/zebra.git"
-zebra_commit = "534549fe6b4c851b4785515fd03380cbea9e1a23"
-zebra_version = "7.1.0"
+zebra_commit = "55fd7f7536649fa1dda1fb5dd61523ceb9c306cc"
+zebra_version = "8.0.0"
 # DATABASE_FORMAT_VERSION in zebra-state. This build opens
 # state/v<zebra_db_format>/<network>.
-zebra_db_format = 29
+zebra_db_format = 30
 # This build also opens the previous major. On startup it moves
 # state/v<zebra_db_format_previous>/<network> to state/v<zebra_db_format>.
-zebra_db_format_previous = 28
+zebra_db_format_previous = 29
 
 # One image per network, from the same pins. A release builds each one.
 # zns-mint and zns-keygen choose the network at compile time.
