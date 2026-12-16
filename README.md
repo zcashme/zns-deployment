@@ -90,6 +90,8 @@ A move hands the seed from the live guest to a new guest on empty disks, on this
 
 To launch the new guest under the seed's ID key, run `sudo ZNS_NETWORK=testnet ./launch/sign-release v0.1.x` on the live guest's host first. The live guest signs the release's ID block into `images/v0.1.x/`. When the new guest goes on another machine, copy `id-block.bin` and `id-auth.bin` into `images/v0.1.x/` there.
 
+A live guest on v3.1.0 or earlier cannot sign an ID block, so it takes two moves to reach the ID key. The first moves it to a release that can sign, launched without an ID block. The second moves it from there to a release launched with the ID block that the first one signs. From then on, an upgrade is a restart.
+
 On the new guest's host:
 
 ```bash
