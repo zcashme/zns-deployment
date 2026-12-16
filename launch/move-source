@@ -43,7 +43,7 @@ if [[ -e "$upgrade/upgrade.bin" ]]; then
 fi
 for file in source.ready offer.bin attestation.bin encrypted_seed.bin \
   source_attestation.bin zns_custody_manifest.toml receipt.bin \
-  receipt_attestation.bin source.paused; do
+  receipt_attestation.bin; do
   if [[ -e "$channel/$file" ]]; then
     echo "$channel has $file; clear it before a new move" >&2
     exit 1

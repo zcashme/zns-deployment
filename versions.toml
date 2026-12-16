@@ -4,7 +4,7 @@
 
 mint_repo = "https://github.com/zcashme/zns-mint.git"
 # The access-code purpose in this commit is zns-access-code-v1.
-mint_commit = "a02dda7bc69246ed1f06557ee46111100563f023"
+mint_commit = "a0b23e348b5de7b5c13356c3cd79c5b21ad15941"
 
 zebra_repo = "https://github.com/ZcashFoundation/zebra.git"
 zebra_commit = "55fd7f7536649fa1dda1fb5dd61523ceb9c306cc"
