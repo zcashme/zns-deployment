@@ -5,9 +5,7 @@
 //! Zebra alone during its first sync. Start mint only while Zebra's /ready
 //! check is succeeding and the ceremony is complete. A migrate-source.hold
 //! file keeps mint stopped. The source of a move writes it before the seed
-//! leaves, and this mint stays stopped for good. A migrate-target.hold file
-//! keeps a target's mint stopped from before its capsule lands until the
-//! source reports that its mint has stopped.
+//! leaves, and this mint stays stopped for good.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -40,7 +38,6 @@ const ZEBRA: &str = "/usr/local/bin/zebrad";
 const MINT: &str = "/usr/local/bin/zns-mint";
 const FORWARD: &str = "/usr/local/bin/zns-forward";
 const MIGRATE_HOLD: &str = "/state/migrate-source.hold";
-const TARGET_HOLD: &str = "/state/migrate-target.hold";
 
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
@@ -259,7 +256,7 @@ fn ceremony_complete() -> bool {
 }
 
 fn migration_holds_mint() -> bool {
-    std::fs::metadata(MIGRATE_HOLD).is_ok() || std::fs::metadata(TARGET_HOLD).is_ok()
+    std::fs::metadata(MIGRATE_HOLD).is_ok()
 }
 
 fn ensure_forward() {

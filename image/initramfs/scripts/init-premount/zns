@@ -292,15 +292,6 @@ stop_mint_for_good() {
   return 0
 }
 
-# The target holds its mint from before the capsule lands until the source
-# says its mint has stopped. A missing source.paused keeps the hold.
-release_target_hold() {
-  [ -f "$STATE_DIR/migrate-target.hold" ] || return 0
-  [ -f /migration/source.paused ] || return 0
-  rm -f "$STATE_DIR/migrate-target.hold" || return 1
-  log "previous mint is stopped; this mint can run"
-}
-
 watch_target() {
   if [ "$target_wait" -eq 1 ]; then
     if channel_has /migration offer.bin attestation.bin encrypted_seed.bin \
@@ -324,10 +315,6 @@ watch_target() {
     return
   fi
   mkdir -p "$STATE_DIR/keys" || return
-  # The hold is on the state disk before the capsule lands, so a restart
-  # cannot start this mint early.
-  rm -f /migration/source.paused
-  printf 'hold\n' >"$STATE_DIR/migrate-target.hold" || return
   log "running zns-migrate target"
   /usr/local/bin/zns-migrate target \
     --upgrade-document /run/zns-upgrade/upgrade.bin \
@@ -449,7 +436,6 @@ migrate_watch() {
     else
       watch_source || true
       sign_watch || true
-      release_target_hold || true
     fi
     sleep 5 || true
   done
